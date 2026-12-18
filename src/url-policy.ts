@@ -145,6 +145,20 @@ export function validateCheckoutUrl(raw: string): URL {
   return url;
 }
 
+/**
+ * Whether the address a checkout navigation landed on is that checkout.
+ * Arketa serves a checkout opened outside a frame at the same path without
+ * its leading `iframe` segment, so that one address is accepted as well.
+ */
+export function isCheckoutLanding(landed: string, checkout: URL): boolean {
+  const expected = validateCheckoutUrl(checkout.href);
+  const [, , studio, , , classId] = expected.pathname.split("/");
+  return (
+    landed === expected.href ||
+    landed === `${ARKETA_ORIGIN}/${studio}/calendar/checkout/${classId}`
+  );
+}
+
 export function validateCheckoutUrlForCalendar(
   rawCheckout: string,
   calendar: URL
