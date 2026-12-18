@@ -16,7 +16,11 @@ import type {
   PermittedAction
 } from "./contracts.js";
 import type { PackageOption } from "./package-selection.js";
-import { validateCalendarPageUrl, validateCheckoutUrl } from "./url-policy.js";
+import {
+  isCheckoutLanding,
+  validateCalendarPageUrl,
+  validateCheckoutUrl
+} from "./url-policy.js";
 
 export type BookingPageState = Readonly<{
   observation: Extract<CheckoutObservation, { status: "observed" }>;
@@ -259,7 +263,11 @@ async function openBookingBrowser<T>(
     if (input.entry_mode === "checkout") {
       resolved = { checkoutUrl: entryUrl.href };
     } else {
-      await navigateExactly(page, entryUrl, validateCalendarPageUrl);
+      await navigateExactly(
+        page,
+        entryUrl,
+        (landed) => validateCalendarPageUrl(landed).href === entryUrl.href
+      );
       const selection = await createCalendarPage(page, entryUrl).select(input);
       if (selection.status === "not_selected") {
         throw new BookingCheckoutNotSelectedError();
@@ -275,7 +283,9 @@ async function openBookingBrowser<T>(
     }
 
     const validatedCheckoutUrl = validateCheckoutUrl(resolved.checkoutUrl);
-    await navigateExactly(page, validatedCheckoutUrl, validateCheckoutUrl);
+    await navigateExactly(page, validatedCheckoutUrl, (landed) =>
+      isCheckoutLanding(landed, validatedCheckoutUrl)
+    );
     try {
       await waitForBookingReady(page, readinessTimeoutMs);
     } catch (error) {
@@ -304,11 +314,11 @@ async function openBookingBrowser<T>(
 async function navigateExactly(
   page: Page,
   expected: URL,
-  validate: (raw: string) => URL
+  landedAsExpected: (landed: string) => boolean
 ): Promise<void> {
   try {
     await page.goto(expected.href, { waitUntil: "domcontentloaded" });
-    if (validate(page.url()).href !== expected.href) {
+    if (!landedAsExpected(page.url())) {
       throw new Error("redirected");
     }
   } catch (error) {

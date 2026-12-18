@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import resultSchema from "../schemas/result.schema.json" with { type: "json" };
 import {
+  isCheckoutLanding,
   validateCalendarPageUrl,
   validateCalendarUrl,
   validateCheckoutUrl,
@@ -221,6 +222,38 @@ describe("validateCalendarPageUrl", () => {
     "https://app.arketa.co/iframe/synthetic-studio/FAKE\u2028ID/calendar"
   ])("rejects unsafe or non-page URL %s", (raw) => {
     expect(() => validateCalendarPageUrl(raw)).toThrow(/calendar page URL/i);
+  });
+});
+
+describe("isCheckoutLanding", () => {
+  const checkout = new URL(checkoutUrl);
+
+  it.each([
+    checkoutUrl,
+    "https://app.arketa.co/example/calendar/checkout/FAKE_CHECKOUT_ID"
+  ])("accepts the checkout at %s", (landed) => {
+    expect(isCheckoutLanding(landed, checkout)).toBe(true);
+  });
+
+  it.each([
+    "https://app.arketa.co/example/calendar/checkout/OTHER_CHECKOUT_ID",
+    "https://app.arketa.co/other/calendar/checkout/FAKE_CHECKOUT_ID",
+    "https://app.arketa.co/iframe/other/calendar/checkout/FAKE_CHECKOUT_ID",
+    "https://app.arketa.co/example/calendar/checkout/FAKE_CHECKOUT_ID?next=1",
+    "https://app.arketa.co/example/calendar/checkout/FAKE_CHECKOUT_ID#step",
+    "https://app.arketa.co/example/calendar/checkout/FAKE_CHECKOUT_ID/",
+    "https://app.arketa.co/example/calendar",
+    "https://app.arketa.co/login",
+    "http://app.arketa.co/example/calendar/checkout/FAKE_CHECKOUT_ID",
+    "https://app.arketa.co.evil.example/example/calendar/checkout/FAKE_CHECKOUT_ID"
+  ])("rejects a landing at %s", (landed) => {
+    expect(isCheckoutLanding(landed, checkout)).toBe(false);
+  });
+
+  it("rejects an expected address that is not a checkout", () => {
+    expect(() =>
+      isCheckoutLanding(checkoutUrl, new URL("https://app.arketa.co/login"))
+    ).toThrow(/checkout URL/i);
   });
 });
 
