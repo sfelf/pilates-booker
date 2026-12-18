@@ -6,15 +6,15 @@ import { expect, test } from "vitest";
 const CHECKOUT_ACTION =
   "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
 const SETUP_NODE_ACTION =
-  "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020";
+  "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1";
 const DEPENDENCY_REVIEW_ACTION =
-  "actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294";
+  "actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec";
 const CODEQL_INIT_ACTION =
-  "github/codeql-action/init@cdf488f595d80d6e07e03d4674febd5ab45fa938";
+  "github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea";
 const CODEQL_ANALYZE_ACTION =
-  "github/codeql-action/analyze@cdf488f595d80d6e07e03d4674febd5ab45fa938";
+  "github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea";
 const CODECOV_ACTION =
-  "codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f";
+  "codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5";
 const READ_ONLY_PERMISSIONS = { contents: "read" };
 const CI_PERMISSIONS = { contents: "read", "id-token": "write" };
 const CODEQL_PERMISSIONS = {
@@ -402,7 +402,7 @@ test("limits CI permissions to source reads and Codecov OIDC", async () => {
     {
       line: 36,
       reference: CODECOV_ACTION,
-      versionComment: "# v7.0.0"
+      versionComment: "# v7.1.1"
     }
   ]);
 });
@@ -528,7 +528,7 @@ test("runs high-severity dependency review only for public pull requests", async
     {
       line: 14,
       reference: DEPENDENCY_REVIEW_ACTION,
-      versionComment: "# v5.0.0"
+      versionComment: "# v5.0.1"
     }
   ]);
   expect(dependencyReview?.steps?.[0]?.with).toEqual({
@@ -575,12 +575,12 @@ test("runs JavaScript and TypeScript CodeQL only for public repository events", 
     {
       line: 28,
       reference: CODEQL_INIT_ACTION,
-      versionComment: "# v4.37.9"
+      versionComment: "# v4.39.4"
     },
     {
       line: 32,
       reference: CODEQL_ANALYZE_ACTION,
-      versionComment: "# v4.37.9"
+      versionComment: "# v4.39.4"
     }
   ]);
   expect(codeql?.steps?.[1]?.with).toEqual({
