@@ -53,7 +53,7 @@ function instrumentCheckout(html, failure, classId) {
 
 function instrumentCalendar(html) {
   const script = `<script>
-    const preserveCalendarCounters = () => window.name = JSON.stringify({
+    const preserveCalendarCounters = () => window.reportCalendarCounters({
       weekClicks: Number(document.body.dataset.calendarNavigationClicks ?? 0),
       checkoutClicks: Number(document.body.dataset.calendarCheckoutClicks ?? 0)
     });
@@ -76,19 +76,13 @@ export function createBookingBrowser() {
     let calendarWeekClicks = 0;
     let calendarCheckoutClicks = 0;
 
-    const captureCalendarCounters = async () => {
-      const page = context.pages()[0];
-      if (page === undefined) return;
-      const preserved = await page.evaluate(() => globalThis.window.name);
-      try {
-        const parsed = JSON.parse(preserved);
-        calendarWeekClicks = Number(parsed.weekClicks ?? 0);
-        calendarCheckoutClicks = Number(parsed.checkoutClicks ?? 0);
-      } catch {
-        calendarWeekClicks = 0;
-        calendarCheckoutClicks = 0;
-      }
-    };
+    // The calendar reports its counters as they change. Reading them from
+    // the page when the context closes loses them once a redirected
+    // navigation has replaced the calendar.
+    await context.exposeFunction("reportCalendarCounters", (counters) => {
+      calendarWeekClicks = Number(counters?.weekClicks ?? 0);
+      calendarCheckoutClicks = Number(counters?.checkoutClicks ?? 0);
+    });
 
     await context.route("https://app.arketa.co/**", async (route) => {
       const pathname = new URL(route.request().url()).pathname;
@@ -140,7 +134,6 @@ export function createBookingBrowser() {
       newPage: () => context.newPage(),
       close: async () => {
         const page = context.pages()[0];
-        await captureCalendarCounters();
         const count = async (selector) =>
           page === undefined ? 0 : page.locator(selector).count();
         const checked = async (selector) =>

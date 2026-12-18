@@ -2077,10 +2077,49 @@ describe("BookingBrowser lifecycle", () => {
     expect(String(error)).toContain("Booking browser navigation failed.");
     expect(String(error)).not.toContain(unsafe);
     expect((error as Error).cause).toEqual(
-      expect.objectContaining({ message: "Invalid Arketa checkout URL." })
+      expect.objectContaining({ message: "redirected" })
     );
     expect(harness.closeCount()).toBe(1);
   });
+
+  it("accepts the same checkout served without the iframe path segment", async () => {
+    const harness = lifecycleHarness(
+      "https://app.arketa.co/example/calendar/checkout/FAKE_CHECKOUT_ID"
+    );
+    const browserBoundary = createBookingBrowser(
+      expectedClass,
+      harness.launcher
+    );
+
+    const result = await browserBoundary(
+      "/tmp/profile",
+      directInput,
+      async (_page, resolved) => resolved
+    );
+
+    expect(result).toEqual({ checkoutUrl });
+    expect(harness.closeCount()).toBe(1);
+  });
+
+  it.each([
+    "https://app.arketa.co/example/calendar/checkout/OTHER_CHECKOUT_ID",
+    "https://app.arketa.co/other/calendar/checkout/FAKE_CHECKOUT_ID",
+    "https://app.arketa.co/iframe/example/calendar/checkout/OTHER_CHECKOUT_ID"
+  ])(
+    "rejects a checkout landing on another class or studio: %s",
+    async (landed) => {
+      const harness = lifecycleHarness(landed);
+      const browserBoundary = createBookingBrowser(
+        expectedClass,
+        harness.launcher
+      );
+
+      await expect(
+        browserBoundary("/tmp/profile", directInput, async () => undefined)
+      ).rejects.toThrow("Booking browser navigation failed.");
+      expect(harness.closeCount()).toBe(1);
+    }
+  );
 
   it("rejects an invalid checkout before opening a profile", async () => {
     const harness = lifecycleHarness();
