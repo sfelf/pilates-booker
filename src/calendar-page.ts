@@ -160,11 +160,11 @@ async function advanceToNextWeek(
   expectedWeekStart: string
 ): Promise<void> {
   try {
-    const nextControl = page.locator(
-      "div.week-range__meta + div.week-range__arrow"
-    );
+    const nextSelector =
+      "div.week-range__meta + :is(button, div).week-range__arrow";
+    const nextControl = page.locator(nextSelector);
     const duplicateNextControl = page.locator(
-      "div.week-range__meta + div.week-range__arrow + div.week-range__arrow"
+      `${nextSelector} + .week-range__arrow`
     );
     if (
       (await nextControl.count()) !== 1 ||
