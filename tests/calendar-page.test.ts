@@ -67,6 +67,7 @@ const brokenNextWeekFixtures: readonly (readonly [
   ["missing", { nextControl: "missing" }],
   ["duplicate", { nextControl: "duplicate" }],
   ["disabled", { nextControl: "disabled" }],
+  ["a natively disabled button", { nextControl: "native-disabled" }],
   ["unchanged", { navigation: "unchanged" }],
   ["partially hydrated", { incompleteWeeks: [1] }]
 ];
@@ -468,8 +469,9 @@ describe("CalendarPage read-only discovery boundary", () => {
 });
 
 describe("CalendarPage bounded weekly navigation", () => {
-  it("waits for day regions to hydrate to the expected week", async () => {
+  it("waits for day regions to hydrate after using a legacy div arrow", async () => {
     const page = await syntheticPage({
+      nextControl: "legacy",
       navigationRegionDelayMs: 40,
       classes: [
         {
@@ -495,7 +497,7 @@ describe("CalendarPage bounded weekly navigation", () => {
     [4, "2026-10-07", "October 4 — October 10"],
     [12, "2026-12-02", "November 29 — December 5"]
   ])(
-    "moves forward exactly %i week(s) to select an in-horizon class",
+    "uses the next button to move forward exactly %i week(s) to select an in-horizon class",
     async (offset, date, expectedWeekRange) => {
       const page = await syntheticPage({
         classes: [
