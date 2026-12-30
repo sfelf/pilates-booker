@@ -11,7 +11,8 @@ export type CalendarFixtureClass = Readonly<{
 export type CalendarFixtureOptions = Readonly<{
   classes?: readonly CalendarFixtureClass[];
   startWeek?: string;
-  nextControl?: "missing" | "duplicate" | "disabled";
+  nextControl?:
+    "missing" | "duplicate" | "disabled" | "native-disabled" | "legacy";
   navigation?: "advances" | "unchanged";
   incompleteWeeks?: readonly number[];
   hydrateAfterMs?: number;
@@ -137,13 +138,15 @@ export function calendarPageHtml(options: CalendarFixtureOptions = {}): string {
               return '<section class="calendar-view__column" aria-label="' +
                 dateLabel(date) + '">' + articles + '</section>';
             }).join("");
-            const previous = '<div class="d-flex flex-column justify-content-center week-range__arrow">' +
-              '<svg><path d="M5.88 4.12L13.76 12l-7.88 7.88L8 22l10-10L8 2z"></path></svg></div>';
+            const previous = '<button aria-label="Previous week" class="d-flex flex-column justify-content-center week-range__arrow">' +
+              '<svg><path d="M5.88 4.12L13.76 12l-7.88 7.88L8 22l10-10L8 2z"></path></svg></button>';
+            const nextTag = nextControl === "legacy" ? "div" : "button";
             const next = nextControl === "missing" ? "" : Array.from(
               { length: nextControl === "duplicate" ? 2 : 1 },
-              () => '<div class="d-flex flex-column justify-content-center week-range__arrow' +
+              () => '<' + nextTag + (nextControl === "native-disabled" ? " disabled" : "") +
+                ' aria-label="Next week" class="d-flex flex-column justify-content-center week-range__arrow' +
                 (nextControl === "disabled" ? " week-range--disabled" : "") + '">' +
-                '<svg><path d="M5.88 4.12L13.76 12l-7.88 7.88L8 22l10-10L8 2z"></path></svg></div>'
+                '<svg><path d="M5.88 4.12L13.76 12l-7.88 7.88L8 22l10-10L8 2z"></path></svg></' + nextTag + '>'
             ).join("");
             document.querySelector("#calendar").innerHTML =
               '<div class="week-range">' + previous +
