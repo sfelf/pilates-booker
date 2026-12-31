@@ -26,6 +26,7 @@ export function validateResultForInput(
   resolvedCheckoutUrl?: string
 ): value is BookingResult {
   if (!validateResult(value)) return false;
+  if (!hasBoundRunDetails(value, input)) return false;
   if (!hasPermittedAction(value, input)) return false;
   if (!hasPolicyBoundPackageEvidence(value, input)) return false;
   if (!hasBoundDiscoverySafeStopEvidence(value, input, resolvedCheckoutUrl)) {
@@ -70,6 +71,21 @@ export function validateCalendarUrlForCheckout(
     classId !== undefined &&
     calendar.pathname === "/api/calendar/google" &&
     calendar.search === `?classId=${classId}`
+  );
+}
+
+function hasBoundRunDetails(
+  result: BookingResult,
+  input: BookingInput
+): boolean {
+  if (result.run.dry_run !== input.dry_run) return false;
+  const requested = result.requested_class;
+  if (input.entry_mode === "checkout") return requested === undefined;
+  return (
+    requested !== undefined &&
+    requested.name === input.class_name &&
+    requested.date === input.class_date &&
+    requested.start_time === input.class_time
   );
 }
 

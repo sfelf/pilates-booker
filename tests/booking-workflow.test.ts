@@ -127,7 +127,6 @@ it("accepts and returns the observed class without caller class comparison", asy
   );
 
   expect(result).toMatchObject({
-    schema_version: 2,
     outcome: "DRY_RUN",
     observed_class: observedClass,
     availability: "BOOKING_AVAILABLE",
@@ -161,7 +160,6 @@ it("maps calendar non-selection to an evidence-free safe stop", async () => {
   );
 
   expect(workflowResult).toEqual({
-    schema_version: 2,
     outcome: "SAFE_STOP",
     exit_code: 20,
     action_submitted: false,
@@ -218,7 +216,6 @@ it.each([
     );
 
     expect(workflowResult).toEqual({
-      schema_version: 2,
       outcome: "SAFE_STOP",
       exit_code: 20,
       action_submitted: false,

@@ -11,6 +11,22 @@ import {
 
 const calendarUrl = "https://app.arketa.co/iframe/example/calendar";
 
+const smtp = {
+  host: "smtp.example.com",
+  port: 465,
+  username: "sender@example.com",
+  password: "synthetic-app-password"
+};
+const email = {
+  from: "sender@example.com",
+  to: ["first@example.com", "second@example.com"],
+  smtp
+};
+const namedSender = (name: string) => ({
+  ...email,
+  from: { name, address: "sender@example.com" }
+});
+
 let runtimeDir: string;
 
 beforeEach(async () => {
@@ -36,6 +52,21 @@ describe("parseRuntimeConfig", () => {
         calendar_url: calendarUrl,
         allowed_packages: ["Synthetic 10 Class Pack", "Synthetic 5 Class Pack"]
       }
+    ],
+    ["only an email section", { email }],
+    [
+      "every key",
+      {
+        calendar_url: calendarUrl,
+        allowed_packages: ["Synthetic Pack"],
+        email: { ...email, dry_runs: false }
+      }
+    ],
+    ["dry-run email left on", { email: { ...email, dry_runs: true } }],
+    ["a sender with a display name", { email: namedSender("Pilates Booker") }],
+    [
+      "punctuation in a display name",
+      { email: namedSender('Booker, "Pilates" <Studio>') }
     ]
   ])("accepts %s", (_name, document) => {
     expect(parseRuntimeConfig(JSON.stringify(document))).toEqual(document);
@@ -85,6 +116,61 @@ describe("parseRuntimeConfig", () => {
       JSON.stringify({ calendar_url: "https://example.test/iframe/x/calendar" })
     ]
   ])("rejects %s", (_name, text) => {
+    expect(parseRuntimeConfig(text)).toBeUndefined();
+  });
+
+  test.each<[string, unknown]>([
+    ["a non-object section", "sender@example.com"],
+    ["an unknown key", { ...email, subject: "Synthetic" }],
+    ["an unknown SMTP key", { ...email, smtp: { ...smtp, secure: false } }],
+    ["no sender", { to: email.to, smtp }],
+    ["no recipient list", { from: email.from, smtp }],
+    ["an empty recipient list", { ...email, to: [] }],
+    ["a single recipient string", { ...email, to: "first@example.com" }],
+    ["no SMTP settings", { from: email.from, to: email.to }],
+    ...(["host", "port", "username", "password"] as const).map(
+      (key): [string, unknown] => [
+        `no SMTP ${key}`,
+        { ...email, smtp: { ...smtp, [key]: undefined } }
+      ]
+    ),
+    ...(["host", "username", "password"] as const).map(
+      (key): [string, unknown] => [
+        `an empty SMTP ${key}`,
+        { ...email, smtp: { ...smtp, [key]: "" } }
+      ]
+    ),
+    ["port zero", { ...email, smtp: { ...smtp, port: 0 } }],
+    ["a port above the range", { ...email, smtp: { ...smtp, port: 65536 } }],
+    ["a fractional port", { ...email, smtp: { ...smtp, port: 46.5 } }],
+    ["a string port", { ...email, smtp: { ...smtp, port: "465" } }],
+    ["a string dry-run setting", { ...email, dry_runs: "false" }],
+    ["a sender without a host", { ...email, from: "sender" }],
+    ["a combined sender", { ...email, from: "Name <sender@example.com>" }],
+    ["a combined recipient", { ...email, to: ["Name <first@example.com>"] }],
+    [
+      "two recipients in one string",
+      { ...email, to: ["first@example.com,second@example.com"] }
+    ],
+    [
+      "a line break in an address",
+      { ...email, to: ["first@example.com\nBcc: other@example.com"] }
+    ],
+    [
+      "a named recipient",
+      { ...email, to: [{ name: "Synthetic", address: "first@example.com" }] }
+    ],
+    ["a sender name without an address", { ...email, from: { name: "Name" } }],
+    ["an empty display name", namedSender("")],
+    ["a blank display name", namedSender("  ")],
+    ["an invisible display name", namedSender("\u200b")],
+    ["a line break in a display name", namedSender("Pilates\r\nBooker")],
+    [
+      "an invalid setting while dry-run email is off",
+      { ...email, dry_runs: false, to: [] }
+    ]
+  ])("rejects an email section with %s", (_name, section) => {
+    const text = JSON.stringify({ email: section });
     expect(parseRuntimeConfig(text)).toBeUndefined();
   });
 });

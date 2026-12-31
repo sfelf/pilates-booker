@@ -4,7 +4,7 @@ import {
   hasDistinctPackageNames,
   normalizePackageNameForComparison
 } from "./package-selection.js";
-import type { RuntimeConfig } from "./runtime-config.js";
+import type { EmailSettings, RuntimeConfig } from "./runtime-config.js";
 import { projectSafeText } from "./safe-text.js";
 import { validateCalendarPageUrl, validateCheckoutUrl } from "./url-policy.js";
 import type { BookingInput } from "./contracts.js";
@@ -17,6 +17,7 @@ export type CommandArguments = Readonly<{
   input: BookingInput;
   runtimeDir: string;
   debug: boolean;
+  email?: EmailSettings;
 }>;
 
 /**
@@ -179,7 +180,8 @@ export function scanCommandArguments(
  * Applies the optional runtime configuration beneath the command-line
  * values and validates the result. Command-line packages replace the
  * configured list outright; a configured calendar URL only fills in for
- * calendar discovery and is not consulted in direct checkout mode.
+ * calendar discovery and is not consulted in direct checkout mode. Email
+ * settings travel beside the booking input and never become part of it.
  */
 export function buildCommandArguments(
   scanned: ScannedArguments,
@@ -239,7 +241,12 @@ export function buildCommandArguments(
       };
     }
 
-    return { input, runtimeDir: scanned.runtimeDir, debug: scanned.debug };
+    return {
+      input,
+      runtimeDir: scanned.runtimeDir,
+      debug: scanned.debug,
+      ...(config?.email === undefined ? {} : { email: config.email })
+    };
   } catch {
     return undefined;
   }

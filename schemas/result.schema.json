@@ -5,6 +5,7 @@
   "additionalProperties": false,
   "required": [
     "schema_version",
+    "run",
     "outcome",
     "exit_code",
     "action_submitted",
@@ -14,7 +15,45 @@
   ],
   "properties": {
     "schema_version": {
-      "const": 2
+      "const": 3
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["started_at", "timezone", "dry_run"],
+      "properties": {
+        "started_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dry_run": {
+          "type": "boolean"
+        }
+      }
+    },
+    "requested_class": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "date", "start_time"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "start_time": {
+          "type": "string",
+          "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+        }
+      }
     },
     "outcome": {
       "enum": [
@@ -192,6 +231,8 @@
       "propertyNames": {
         "enum": [
           "schema_version",
+          "run",
+          "requested_class",
           "outcome",
           "exit_code",
           "action_submitted",
@@ -247,6 +288,8 @@
       "propertyNames": {
         "enum": [
           "schema_version",
+          "run",
+          "requested_class",
           "outcome",
           "exit_code",
           "action_submitted",
@@ -301,6 +344,8 @@
       "propertyNames": {
         "enum": [
           "schema_version",
+          "run",
+          "requested_class",
           "outcome",
           "exit_code",
           "action_submitted",
@@ -340,6 +385,8 @@
       "propertyNames": {
         "enum": [
           "schema_version",
+          "run",
+          "requested_class",
           "outcome",
           "exit_code",
           "action_submitted",
@@ -378,6 +425,8 @@
       "propertyNames": {
         "enum": [
           "schema_version",
+          "run",
+          "requested_class",
           "outcome",
           "exit_code",
           "action_submitted",
@@ -441,6 +490,8 @@
       "propertyNames": {
         "enum": [
           "schema_version",
+          "run",
+          "requested_class",
           "outcome",
           "exit_code",
           "action_submitted",
@@ -480,6 +531,8 @@
       "propertyNames": {
         "enum": [
           "schema_version",
+          "run",
+          "requested_class",
           "outcome",
           "exit_code",
           "action_submitted",
@@ -518,6 +571,8 @@
       "propertyNames": {
         "enum": [
           "schema_version",
+          "run",
+          "requested_class",
           "outcome",
           "exit_code",
           "action_submitted",
@@ -578,6 +633,8 @@
       "propertyNames": {
         "enum": [
           "schema_version",
+          "run",
+          "requested_class",
           "outcome",
           "exit_code",
           "action_submitted",
@@ -605,6 +662,8 @@
       "propertyNames": {
         "enum": [
           "schema_version",
+          "run",
+          "requested_class",
           "outcome",
           "exit_code",
           "action_submitted",

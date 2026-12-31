@@ -7,6 +7,8 @@ import {
   writeFile
 } from "node:fs/promises";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +24,11 @@ import {
 } from "vitest";
 import { createBookingPage, type BookingBrowser } from "../src/booking-page.js";
 import { runCommand } from "../src/command.js";
-import { RESULT_DETAILS, type BookingResult } from "../src/contracts.js";
+import {
+  RESULT_DETAILS,
+  type BookingResult,
+  type WorkflowResult
+} from "../src/contracts.js";
 import { validateResult } from "../src/result-validator.js";
 import { calendarPageHtml } from "./fixtures/calendar.js";
 import { bookingPageHtml } from "./fixtures/checkout.js";
@@ -67,7 +73,7 @@ type Scenario = Readonly<{
   name: string;
   action: "book" | "waitlist" | "already_booked" | "already_waitlisted";
   dryRun: boolean;
-  expected: BookingResult;
+  expected: WorkflowResult;
   observation: BuiltCommandObservation;
 }>;
 type BuiltCommandObservation = Readonly<{
@@ -102,7 +108,7 @@ type DiscoveryScenario = Readonly<{
   }>[];
   checkoutClassName?: string;
   failure?: DiscoveryFixtureFailure;
-  expected: BookingResult;
+  expected: WorkflowResult;
   observation: BuiltCommandObservation;
 }>;
 const packagesBefore = [
@@ -170,8 +176,7 @@ const discoveryLiveObservation = {
   package_selections: 1,
   cancellation_acceptances: 1
 } as const;
-const evidenceFreeSafeStop: BookingResult = {
-  schema_version: 2,
+const evidenceFreeSafeStop: WorkflowResult = {
   outcome: "SAFE_STOP",
   exit_code: 20,
   action_submitted: false,
@@ -179,6 +184,33 @@ const evidenceFreeSafeStop: BookingResult = {
   safety_checks: incompleteSafetyChecks,
   details: RESULT_DETAILS.SAFE_STOP
 };
+const requestedDiscoveryClass = {
+  name: discoveryObservedClass.name,
+  date: discoveryObservedClass.date,
+  start_time: discoveryObservedClass.start_time
+} as const;
+
+/** Real commands use the real clock, so the start is checked by range. */
+function expectCompleteResult(
+  result: BookingResult,
+  expected: WorkflowResult,
+  run: Readonly<{ dryRun: boolean; startedAfter: number; discovery: boolean }>
+): void {
+  expect(result).toEqual({
+    schema_version: 3,
+    run: {
+      started_at: expect.any(String),
+      timezone: expect.any(String),
+      dry_run: run.dryRun
+    },
+    ...(run.discovery ? { requested_class: requestedDiscoveryClass } : {}),
+    ...expected
+  });
+  const startedAt = Date.parse(result.run.started_at);
+  expect(startedAt).toBeGreaterThanOrEqual(run.startedAfter);
+  expect(startedAt).toBeLessThanOrEqual(Date.now());
+}
+
 const discoveryClasses = [
   {
     name: discoveryObservedClass.name,
@@ -193,7 +225,6 @@ const scenarios: readonly Scenario[] = [
     action: "book",
     dryRun: false,
     expected: {
-      schema_version: 2,
       outcome: "BOOKED",
       exit_code: 0,
       action_submitted: true,
@@ -213,7 +244,6 @@ const scenarios: readonly Scenario[] = [
     action: "waitlist",
     dryRun: false,
     expected: {
-      schema_version: 2,
       outcome: "WAITLISTED",
       exit_code: 0,
       action_submitted: true,
@@ -231,7 +261,6 @@ const scenarios: readonly Scenario[] = [
     action: "book",
     dryRun: true,
     expected: {
-      schema_version: 2,
       outcome: "DRY_RUN",
       exit_code: 0,
       action_submitted: false,
@@ -254,7 +283,6 @@ const scenarios: readonly Scenario[] = [
     action: "waitlist",
     dryRun: true,
     expected: {
-      schema_version: 2,
       outcome: "DRY_RUN",
       exit_code: 0,
       action_submitted: false,
@@ -277,7 +305,6 @@ const scenarios: readonly Scenario[] = [
     action: "already_booked",
     dryRun: false,
     expected: {
-      schema_version: 2,
       outcome: "ALREADY_BOOKED",
       exit_code: 0,
       action_submitted: false,
@@ -293,7 +320,6 @@ const scenarios: readonly Scenario[] = [
     action: "already_waitlisted",
     dryRun: false,
     expected: {
-      schema_version: 2,
       outcome: "ALREADY_WAITLISTED",
       exit_code: 0,
       action_submitted: false,
@@ -314,7 +340,6 @@ const discoveryScenarios: readonly DiscoveryScenario[] = [
     startWeek: discoveryStartWeek,
     classes: discoveryClasses,
     expected: {
-      schema_version: 2,
       outcome: "DRY_RUN",
       exit_code: 0,
       action_submitted: false,
@@ -342,7 +367,6 @@ const discoveryScenarios: readonly DiscoveryScenario[] = [
     startWeek: discoveryStartWeek,
     classes: discoveryClasses,
     expected: {
-      schema_version: 2,
       outcome: "DRY_RUN",
       exit_code: 0,
       action_submitted: false,
@@ -361,7 +385,6 @@ const discoveryScenarios: readonly DiscoveryScenario[] = [
     startWeek: discoveryStartWeek,
     classes: discoveryClasses,
     expected: {
-      schema_version: 2,
       outcome: "BOOKED",
       exit_code: 0,
       action_submitted: true,
@@ -383,7 +406,6 @@ const discoveryScenarios: readonly DiscoveryScenario[] = [
     startWeek: discoveryStartWeek,
     classes: discoveryClasses,
     expected: {
-      schema_version: 2,
       outcome: "WAITLISTED",
       exit_code: 0,
       action_submitted: true,
@@ -403,7 +425,6 @@ const discoveryScenarios: readonly DiscoveryScenario[] = [
     startWeek: discoveryStartWeek,
     classes: discoveryClasses,
     expected: {
-      schema_version: 2,
       outcome: "ALREADY_BOOKED",
       exit_code: 0,
       action_submitted: false,
@@ -421,7 +442,6 @@ const discoveryScenarios: readonly DiscoveryScenario[] = [
     startWeek: discoveryStartWeek,
     classes: discoveryClasses,
     expected: {
-      schema_version: 2,
       outcome: "ALREADY_WAITLISTED",
       exit_code: 0,
       action_submitted: false,
@@ -479,7 +499,6 @@ const discoveryScenarios: readonly DiscoveryScenario[] = [
     classes: discoveryClasses,
     failure: "pre_submission",
     expected: {
-      schema_version: 2,
       outcome: "TECHNICAL_FAILURE",
       exit_code: 30,
       action_submitted: false,
@@ -500,7 +519,6 @@ const discoveryScenarios: readonly DiscoveryScenario[] = [
     classes: discoveryClasses,
     failure: "checkout_redirect",
     expected: {
-      schema_version: 2,
       outcome: "TECHNICAL_FAILURE",
       exit_code: 30,
       action_submitted: false,
@@ -518,7 +536,6 @@ const discoveryScenarios: readonly DiscoveryScenario[] = [
     classes: discoveryClasses,
     failure: "post_submit",
     expected: {
-      schema_version: 2,
       outcome: "CONFIRMATION_UNCERTAIN",
       exit_code: 40,
       action_submitted: true,
@@ -735,13 +752,18 @@ describe.each(scenarios)("public command: $name", (scenario) => {
       runtime,
       ...(scenario.dryRun ? ["--dry-run"] : [])
     ];
+    const startedAfter = Date.now();
     const invocation = await runBuiltCommand(argv, scenario.action);
     expect(invocation.exitCode).toBe(0);
     expect(invocation.stderr).toBe("");
     const result = JSON.parse(invocation.stdout) as BookingResult;
     expect(invocation.stdout).toBe(`${JSON.stringify(result)}\n`);
     expect(validateResult(result)).toBe(true);
-    expect(result).toEqual(scenario.expected);
+    expectCompleteResult(result, scenario.expected, {
+      dryRun: scenario.dryRun,
+      startedAfter,
+      discovery: false
+    });
     expect(invocation.observation).toEqual(scenario.observation);
     expect(
       (await readdir(runtime)).every(
@@ -781,6 +803,7 @@ describe.each(discoveryScenarios)(
         discoveryObservedClass.name,
         scenario.checkoutClassName ?? discoveryObservedClass.name
       );
+      const startedAfter = Date.now();
       const invocation = await runBuiltCommand(argv, scenario.action, {
         calendarHtml: calendarPageHtml({
           startWeek: scenario.startWeek,
@@ -795,7 +818,11 @@ describe.each(discoveryScenarios)(
       const result = JSON.parse(invocation.stdout) as BookingResult;
       expect(invocation.stdout).toBe(`${JSON.stringify(result)}\n`);
       expect(validateResult(result)).toBe(true);
-      expect(result).toEqual(scenario.expected);
+      expectCompleteResult(result, scenario.expected, {
+        dryRun: scenario.dryRun,
+        startedAfter,
+        discovery: true
+      });
       expect(invocation.observation).toEqual(scenario.observation);
       expect(
         (await readdir(runtime)).every(
@@ -842,6 +869,7 @@ describe("public command with a runtime configuration file", () => {
       "utf8"
     );
 
+    const startedAfter = Date.now();
     const invocation = await runBuiltCommand(
       [...classIdentity, "--runtime", runtime, "--dry-run"],
       scenario.action,
@@ -850,7 +878,11 @@ describe("public command with a runtime configuration file", () => {
 
     expect(invocation.exitCode).toBe(0);
     expect(invocation.stderr).toBe("");
-    expect(JSON.parse(invocation.stdout)).toEqual(scenario.expected);
+    expectCompleteResult(
+      JSON.parse(invocation.stdout) as BookingResult,
+      scenario.expected,
+      { dryRun: true, startedAfter, discovery: true }
+    );
     expect(invocation.observation).toEqual(scenario.observation);
   });
 
@@ -865,6 +897,7 @@ describe("public command with a runtime configuration file", () => {
       "utf8"
     );
 
+    const startedAfter = Date.now();
     const invocation = await runBuiltCommand(
       [
         "--calendar-url",
@@ -882,7 +915,74 @@ describe("public command with a runtime configuration file", () => {
 
     expect(invocation.exitCode).toBe(0);
     expect(invocation.stderr).toBe("");
-    expect(JSON.parse(invocation.stdout)).toEqual(scenario.expected);
+    expectCompleteResult(
+      JSON.parse(invocation.stdout) as BookingResult,
+      scenario.expected,
+      { dryRun: true, startedAfter, discovery: true }
+    );
+  });
+
+  test("withholds email from a server without TLS and keeps the result", async () => {
+    const received: string[] = [];
+    const server = createServer((socket) => {
+      socket.on("error", () => undefined);
+      socket.write("220 synthetic\r\n");
+      socket.on("data", (chunk) => {
+        received.push(chunk.toString("utf8"));
+        socket.write(
+          chunk.toString("utf8").startsWith("EHLO")
+            ? "250-synthetic\r\n250 AUTH PLAIN LOGIN\r\n"
+            : "502 not supported\r\n"
+        );
+      });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const runtime = await mkdtemp(join(tmpdir(), "pilates-email-e2e-"));
+      await writeFile(
+        join(runtime, "config.json"),
+        JSON.stringify({
+          calendar_url: discoveryCalendarUrl,
+          allowed_packages: ["Studio / 10-Class Pack"],
+          email: {
+            from: "sender@example.com",
+            to: ["recipient@example.com"],
+            smtp: {
+              host: "127.0.0.1",
+              port: (server.address() as AddressInfo).port,
+              username: "synthetic-user",
+              password: "synthetic-app-password"
+            }
+          }
+        }),
+        "utf8"
+      );
+      const startedAfter = Date.now();
+
+      const invocation = await runBuiltCommand(
+        [...classIdentity, "--runtime", runtime, "--dry-run"],
+        scenario.action,
+        discoveryFixture()
+      );
+
+      expect(invocation.exitCode).toBe(0);
+      expect(invocation.stderr).toBe(
+        "Result email could not be confirmed as sent.\n"
+      );
+      expectCompleteResult(
+        JSON.parse(invocation.stdout) as BookingResult,
+        scenario.expected,
+        { dryRun: true, startedAfter, discovery: true }
+      );
+      expect(await readdir(runtime)).toEqual(["config.json"]);
+      const conversation = received.join("");
+      expect(conversation).toContain("EHLO");
+      expect(conversation).not.toMatch(/AUTH|MAIL FROM|example\.com/u);
+      expect(conversation).not.toContain(discoveryObservedClass.name);
+    } finally {
+      server.close();
+    }
   });
 
   test("stops before any browser work when config.json is invalid", async () => {
@@ -922,17 +1022,26 @@ test("a repeated built command reconciles through authoritative Arketa evidence"
     runtime
   ];
 
+  const startedAfter = Date.now();
   const first = await runBuiltCommand(argv, "book");
   const second = await runBuiltCommand(argv, "already_booked");
 
-  expect(JSON.parse(first.stdout)).toEqual(scenarios[0]?.expected);
+  expectCompleteResult(
+    JSON.parse(first.stdout) as BookingResult,
+    scenarios[0]!.expected,
+    { dryRun: false, startedAfter, discovery: false }
+  );
   expect(first.observation).toBeDefined();
   const firstObservation = first.observation;
   if (firstObservation === undefined) {
     throw new Error("built booking observation unexpectedly missing");
   }
   expect(firstObservation.submissions).toBe(1);
-  expect(JSON.parse(second.stdout)).toEqual(scenarios[4]?.expected);
+  expectCompleteResult(
+    JSON.parse(second.stdout) as BookingResult,
+    scenarios[4]!.expected,
+    { dryRun: false, startedAfter, discovery: false }
+  );
   expect(second.observation).toEqual(untouchedObservation);
   expect(first.stderr).toBe("");
   expect(second.stderr).toBe("");
@@ -1112,6 +1221,7 @@ test("public command recovers a lock whose PID is conclusively absent", async ()
     });
   });
   let browserInvocations = 0;
+  const startedAfter = Date.now();
   const bookingBrowser: BookingBrowser = async (_profile, input, use) => {
     browserInvocations += 1;
     const page = await browser.newPage();
@@ -1143,8 +1253,7 @@ test("public command recovers a lock whose PID is conclusively absent", async ()
     }
   );
 
-  const expected: BookingResult = {
-    schema_version: 2,
+  const expected: WorkflowResult = {
     outcome: "ALREADY_BOOKED",
     exit_code: 0,
     action_submitted: false,
@@ -1160,7 +1269,11 @@ test("public command recovers a lock whose PID is conclusively absent", async ()
   expect(exit).toBe(0);
   const parsed = JSON.parse(stdout) as BookingResult;
   expect(stdout).toBe(`${JSON.stringify(parsed)}\n`);
-  expect(parsed).toEqual(expected);
+  expectCompleteResult(parsed, expected, {
+    dryRun: false,
+    startedAfter,
+    discovery: false
+  });
   expect(validateResult(parsed)).toBe(true);
   expect(browserInvocations).toBe(1);
   expect(await readdir(runtime)).toEqual([]);
@@ -1178,6 +1291,7 @@ test("public command preserves an ambiguous PID lock before browser and debug wo
     });
   });
   let browserInvocations = 0;
+  const startedAfter = Date.now();
   const bookingBrowser: BookingBrowser = async () => {
     browserInvocations += 1;
     throw new Error("browser must not open while the runtime lock is held");
@@ -1202,8 +1316,7 @@ test("public command preserves an ambiguous PID lock before browser and debug wo
     }
   );
 
-  const expected: BookingResult = {
-    schema_version: 2,
+  const expected: WorkflowResult = {
     outcome: "TECHNICAL_FAILURE",
     exit_code: 30,
     action_submitted: false,
@@ -1216,7 +1329,13 @@ test("public command preserves an ambiguous PID lock before browser and debug wo
     details: "Runtime operation failed."
   };
   expect(exit).toBe(30);
-  expect(stdout).toBe(`${JSON.stringify(expected)}\n`);
+  const parsed = JSON.parse(stdout) as BookingResult;
+  expect(stdout).toBe(`${JSON.stringify(parsed)}\n`);
+  expectCompleteResult(parsed, expected, {
+    dryRun: false,
+    startedAfter,
+    discovery: false
+  });
   expect(validateResult(JSON.parse(stdout))).toBe(true);
   expect(browserInvocations).toBe(0);
   expect(await readdir(runtime)).toEqual(["run.lock"]);

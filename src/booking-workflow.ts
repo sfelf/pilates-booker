@@ -9,7 +9,7 @@ import {
 import { RESULT_DETAILS } from "./contracts.js";
 import type {
   BookingInput,
-  BookingResult,
+  WorkflowResult,
   ExecutionStage,
   ObservedClass,
   PermittedAction
@@ -44,7 +44,7 @@ export type AuthorizedBooking = Readonly<{
 }>;
 
 type TerminalBookingPreparation = Extract<
-  BookingResult,
+  WorkflowResult,
   {
     outcome: "DRY_RUN" | "ALREADY_BOOKED" | "ALREADY_WAITLISTED" | "SAFE_STOP";
   }
@@ -70,7 +70,7 @@ const incompleteSafetyChecks = {
 export async function executeBookingWorkflow(
   context: ExecutionContext,
   browser: BookingBrowser = createBookingBrowser()
-): Promise<BookingResult> {
+): Promise<WorkflowResult> {
   try {
     await context.advance("VALIDATED");
     if (context.input.entry_mode === "checkout") {
@@ -328,7 +328,6 @@ function existingEnrollment(
   outcome: "ALREADY_BOOKED" | "ALREADY_WAITLISTED"
 ): TerminalBookingPreparation {
   const common = {
-    schema_version: 2,
     exit_code: 0,
     action_submitted: false,
     confirmation_verified: true,
@@ -354,7 +353,6 @@ function actionableDryRun(
   selection: PackageSelection
 ): TerminalBookingPreparation {
   return {
-    schema_version: 2,
     outcome: "DRY_RUN",
     exit_code: 0,
     action_submitted: false,
@@ -377,7 +375,6 @@ function existingDryRun(
   availability: "ALREADY_BOOKED" | "ALREADY_WAITLISTED"
 ): TerminalBookingPreparation {
   return {
-    schema_version: 2,
     outcome: "DRY_RUN",
     exit_code: 0,
     action_submitted: false,
@@ -393,7 +390,6 @@ function safeStop(
   packageDecision?: PackageDecision
 ): TerminalBookingPreparation {
   return {
-    schema_version: 2,
     outcome: "SAFE_STOP",
     exit_code: 20,
     action_submitted: false,
@@ -425,11 +421,10 @@ function confirmedResult(
     import("./booking-page.js").BookingConfirmation,
     { kind: "BOOKED" | "WAITLISTED" }
   >
-): BookingResult {
-  const result: BookingResult =
+): WorkflowResult {
+  const result: WorkflowResult =
     confirmation.kind === "BOOKED"
       ? {
-          schema_version: 2,
           outcome: "BOOKED",
           exit_code: 0,
           action_submitted: true,
@@ -443,7 +438,6 @@ function confirmedResult(
           details: RESULT_DETAILS.BOOKED
         }
       : {
-          schema_version: 2,
           outcome: "WAITLISTED",
           exit_code: 0,
           action_submitted: true,
