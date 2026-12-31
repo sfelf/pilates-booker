@@ -932,6 +932,20 @@ it.each([
   }
 );
 
+it.each(outcomes)("with successes on, emails a %s result", async (outcome) => {
+  const deps = emailDependencies(outcome);
+  await runCli(
+    {
+      ...emailArgs,
+      input: { ...args.input, dry_run: outcome === "DRY_RUN" },
+      email: { ...emailSettings, successes: true }
+    },
+    deps
+  );
+  expect(emittedResult(deps.emitResult).outcome).toBe(outcome);
+  expect(deps.sendEmail).toHaveBeenCalledOnce();
+});
+
 it.each(outcomes)(
   "with successes off, emails a %s result only when the command fails",
   async (outcome) => {
