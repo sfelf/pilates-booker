@@ -150,7 +150,7 @@ The configured packages authorize which package a live run may use, exactly as `
 
 ### Result email
 
-Add an `email` section to `config.json` to receive a plain-text email after every run that produces a result. Without that section no email is sent.
+Add an `email` section to `config.json` to receive a plain-text email after each run that produces a result. Without that section no email is sent.
 
 ```json
 {
@@ -158,6 +158,7 @@ Add an `email` section to `config.json` to receive a plain-text email after ever
     "from": { "name": "Pilates Booker", "address": "sender@example.com" },
     "to": ["recipient@example.com"],
     "dry_runs": true,
+    "successes": true,
     "smtp": {
       "host": "smtp.example.com",
       "port": 465,
@@ -168,18 +169,23 @@ Add an `email` section to `config.json` to receive a plain-text email after ever
 }
 ```
 
-The section can sit beside `calendar_url` and `allowed_packages`. Every setting except `dry_runs` is required, and no other key is accepted:
+The section can sit beside `calendar_url` and `allowed_packages`. Every setting except `dry_runs` and `successes` is required, and no other key is accepted:
 
 | Setting                          | Value                                                                                      |
 | -------------------------------- | ------------------------------------------------------------------------------------------ |
 | `from`                           | The sender: a plain address, or an object with `name` and `address` to show a display name |
 | `to`                             | A list of one or more plain addresses, without display names                               |
 | `dry_runs`                       | Whether commands run with `--dry-run` send email; `true` when omitted                      |
+| `successes`                      | Whether commands that exit 0 send email; `true` when omitted                               |
 | `smtp.host`                      | The mail server's host name                                                                |
 | `smtp.port`                      | `465` for immediate TLS; any other port, such as `587`, must offer a STARTTLS upgrade      |
 | `smtp.username`, `smtp.password` | The mail account's sign-in                                                                 |
 
-With `dry_runs` set to `false`, a command run with `--dry-run` sends no email even when it stops or fails. Live runs always send one.
+With `dry_runs` set to `false`, a command run with `--dry-run` sends no email even when it stops or fails.
+
+To receive only failure emails, set `successes` to `false`. Commands that exit 0 then send nothing: confirmed bookings and waitlist places, existing bookings and waitlist places, and completed dry runs. Safe stops, technical failures, and uncertain confirmations still send one, as does a successful booking whose result could not be written. A missing email does not prove success, because the run may not have started or the email may have failed.
+
+Each setting only turns email off. For example, a failed dry run still sends email when only `successes` is `false`.
 
 `config.json` now holds a password, so do not share or paste it. Use an app password that you can revoke rather than your main account password. On macOS and Linux, also restrict the file to your account, using the Linux location where it applies:
 
@@ -187,7 +193,7 @@ With `dry_runs` set to `false`, a command run with `--dry-run` sends no email ev
 chmod 600 "$HOME/Library/Application Support/Pilates Booker/config.json"
 ```
 
-After editing the section, run a dry run and confirm that the email arrives. A malformed section stops every booking command, like any other invalid configuration. A wrong password or an unreachable server is discovered only when sending, so it never stops a booking.
+After editing the section, run a dry run and confirm that the email arrives. Do this before setting `dry_runs` or `successes` to `false`, because either one silences a completed dry run. A malformed section stops every booking command, like any other invalid configuration. A wrong password or an unreachable server is discovered only when sending, so it never stops a booking.
 
 The email is built from the [response object](#response-object) and leaves out anything the result does not contain. For example, a confirmed booking sends:
 

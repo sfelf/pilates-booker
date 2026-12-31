@@ -35,6 +35,7 @@
           "items": { "type": "string", "minLength": 1 }
         },
         "dry_runs": { "type": "boolean" },
+        "successes": { "type": "boolean" },
         "smtp": {
           "type": "object",
           "additionalProperties": false,

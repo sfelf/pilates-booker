@@ -932,6 +932,68 @@ it.each([
   }
 );
 
+it.each(outcomes)(
+  "with successes off, emails a %s result only when the command fails",
+  async (outcome) => {
+    const deps = emailDependencies(outcome);
+    const exitCode = await runCli(
+      {
+        ...emailArgs,
+        input: { ...args.input, dry_run: outcome === "DRY_RUN" },
+        email: { ...emailSettings, successes: false }
+      },
+      deps
+    );
+    expect(exitCode).toBe(resultForOutcome(outcome).exit_code);
+    expect(emittedResult(deps.emitResult).outcome).toBe(outcome);
+    expect(deps.sendEmail).toHaveBeenCalledTimes(exitCode === 0 ? 0 : 1);
+  }
+);
+
+it.each([
+  [{ successes: true }, "BOOKED", false, 1],
+  [{ successes: true, dry_runs: false }, "BOOKED", false, 1],
+  [{ successes: false }, "SAFE_STOP", true, 1],
+  [{ successes: false, dry_runs: true }, "SAFE_STOP", true, 1],
+  [{ successes: false, dry_runs: false }, "SAFE_STOP", true, 0],
+  [{ successes: false, dry_runs: false }, "SAFE_STOP", false, 1],
+  [{ successes: true, dry_runs: false }, "DRY_RUN", true, 0]
+] as const)(
+  "with %o, a %s result with dry run %s sends %i emails",
+  async (switches, outcome, dryRun, sent) => {
+    const deps = emailDependencies(outcome);
+    await runCli(
+      {
+        ...emailArgs,
+        input: { ...args.input, dry_run: dryRun },
+        email: { ...emailSettings, ...switches }
+      },
+      deps
+    );
+    expect(emittedResult(deps.emitResult).outcome).toBe(outcome);
+    expect(deps.sendEmail).toHaveBeenCalledTimes(sent);
+  }
+);
+
+it("with successes off, still emails a booking whose result could not be written", async () => {
+  const deps = emailDependencies("BOOKED");
+  expect(
+    await runCli(
+      { ...emailArgs, email: { ...emailSettings, successes: false } },
+      {
+        ...deps,
+        emitResult: async () => {
+          throw new Error("stdout failed");
+        }
+      }
+    )
+  ).toBe(30);
+  expect(deps.sendEmail).toHaveBeenCalledOnce();
+  expect(deps.sendEmail.mock.calls[0]?.[1].text).toContain(
+    "Note: The result could not be written to standard output."
+  );
+});
+
 it("still emails a booking whose result could not be written", async () => {
   const deps = emailDependencies("BOOKED");
   expect(

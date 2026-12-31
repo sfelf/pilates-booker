@@ -4,22 +4,22 @@ Pilates Booker is one independent command invocation. The exact standalone `--ve
 
 ## Component ownership
 
-| Component | Owns |
-| --- | --- |
-| `command-arguments.ts` | Exact two-mode public options, option scanning, precedence of command-line values over configured values, strict entry validation, package order, and platform runtime defaults |
-| `runtime-config.ts` | Reading the optional runtime `config.json`, strict whole-file validation, and the absent, valid, or invalid outcome |
-| `command.ts` | Exact standalone version dispatch, the scan, configuration, and validation sequence, the parse-failure boundary, and the two fixed diagnostics |
-| `version.ts` | Authoritative source-package version access and compiled build-snapshot access |
-| `scripts/write-version-snapshot.mjs` | Minimal `dist/version.json` snapshot emitted from `package.json` after compilation |
-| `cli.ts` | Runtime paths, optional logger, lock lifecycle, in-memory execution stage, run details, result validation, stdout, and the final email step with its fixed diagnostic |
-| `lock.ts` | Exclusive version-2 PID lock, conservative stale-owner recovery, single acquisition retry, and replacement-safe release checks |
-| `calendar-page.ts` | Read-only visible-week inspection, bounded forward navigation, exact class selection, and same-studio checkout-link validation |
-| `booking-workflow.ts` | Discovery checkout identity reverification, existing-enrollment reconciliation, package authorization, dry run, preparation, one submission, and confirmation |
-| `booking-page.ts` | One persistent Chromium context and page plus the narrow supported checkout observation and mutation boundary |
-| `result-validator.ts` | Schema, run mode, requested class, action, package, and calendar URL binding |
-| `result-email.ts` | Subject and plain-text body composed only from the result and whether it was written |
-| `email-transport.ts` | One bounded SMTP attempt over required TLS; the only module that uses Nodemailer |
-| `debug-log.ts` | Explicit field projection, serialized NDJSON append, restrictive modes, and one-generation rotation |
+| Component                            | Owns                                                                                                                                                                            |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `command-arguments.ts`               | Exact two-mode public options, option scanning, precedence of command-line values over configured values, strict entry validation, package order, and platform runtime defaults |
+| `runtime-config.ts`                  | Reading the optional runtime `config.json`, strict whole-file validation, and the absent, valid, or invalid outcome                                                             |
+| `command.ts`                         | Exact standalone version dispatch, the scan, configuration, and validation sequence, the parse-failure boundary, and the two fixed diagnostics                                  |
+| `version.ts`                         | Authoritative source-package version access and compiled build-snapshot access                                                                                                  |
+| `scripts/write-version-snapshot.mjs` | Minimal `dist/version.json` snapshot emitted from `package.json` after compilation                                                                                              |
+| `cli.ts`                             | Runtime paths, optional logger, lock lifecycle, in-memory execution stage, run details, result validation, stdout, and the final email step with its fixed diagnostic           |
+| `lock.ts`                            | Exclusive version-2 PID lock, conservative stale-owner recovery, single acquisition retry, and replacement-safe release checks                                                  |
+| `calendar-page.ts`                   | Read-only visible-week inspection, bounded forward navigation, exact class selection, and same-studio checkout-link validation                                                  |
+| `booking-workflow.ts`                | Discovery checkout identity reverification, existing-enrollment reconciliation, package authorization, dry run, preparation, one submission, and confirmation                   |
+| `booking-page.ts`                    | One persistent Chromium context and page plus the narrow supported checkout observation and mutation boundary                                                                   |
+| `result-validator.ts`                | Schema, run mode, requested class, action, package, and calendar URL binding                                                                                                    |
+| `result-email.ts`                    | Subject and plain-text body composed only from the result and whether it was written                                                                                            |
+| `email-transport.ts`                 | One bounded SMTP attempt over required TLS; the only module that uses Nodemailer                                                                                                |
+| `debug-log.ts`                       | Explicit field projection, serialized NDJSON append, restrictive modes, and one-generation rotation                                                                             |
 
 ## Execution sequence
 
@@ -41,7 +41,7 @@ Each stage transition is appended before execution continues. The allowed transi
 
 A technical failure before `SUBMITTING` produces `TECHNICAL_FAILURE`; a failure at or after `SUBMITTING` produces `CONFIRMATION_UNCERTAIN`. Evidence-free discovery non-selection and identity mismatch remain `SAFE_STOP`, not technical failure. The executor is never retried. Once stdout has accepted a complete result, a later diagnostic append failure cannot replace that response.
 
-Email is the last step. When the configuration has an `email` section, the command composes one message from the validated result and sends it after the output attempt and the lock release, so a slow mail server cannot hold up another run. `dry_runs: false` skips this step for every command given `--dry-run`, whatever its outcome. If stdout could not accept a valid result, the command still reports its fixed diagnostic and exits 30, and the email carries a note about it. A result that fails validation is neither written nor emailed.
+Email is the last step. When the configuration has an `email` section, the command composes one message from the validated result and sends it after the output attempt and the lock release, so a slow mail server cannot hold up another run. `dry_runs: false` skips this step for every command given `--dry-run`, whatever its outcome, and `successes: false` skips it for every command that exits 0. If stdout could not accept a valid result, the command still reports its fixed diagnostic and exits 30, and the email carries a note about it. A result that fails validation is neither written nor emailed.
 
 The transport makes one attempt under a 30-second limit that also closes the connection, and treats any refused recipient as a failure. Failure produces the fixed diagnostic `Result email could not be confirmed as sent.` and changes neither the result nor the exit code. Delivery is not recorded in the debug log, because log writes are serialized by the lock that has already been released.
 
@@ -49,14 +49,14 @@ The runtime contains the reusable authenticated `Profile/`, an exclusive `run.lo
 
 ## Runtime-lock lifecycle
 
-| Existing path | Evidence | Owning-boundary behavior |
-| --- | --- | --- |
-| Absent | None | Create the lock exclusively and write the current PID |
-| Valid version-2 lock | PID probe succeeds, returns `EPERM`, or is otherwise indeterminate | Preserve the lock and stop |
-| Valid version-2 lock | PID probe returns `ESRCH` | Re-read and revalidate the same PID and device/inode, remove the stale pathname, and retry exclusive acquisition once |
-| Legacy, empty, partial, malformed, oversized, unreadable, or non-regular lock | Untrusted or unusable metadata | Preserve the path and require manual recovery |
-| PID or device/inode changes during revalidation | Replacement evidence | Preserve the replacement and stop |
-| Stale removal succeeds but the single retry loses | Concurrent winner | Preserve the winner and stop |
+| Existing path                                                                 | Evidence                                                           | Owning-boundary behavior                                                                                              |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| Absent                                                                        | None                                                               | Create the lock exclusively and write the current PID                                                                 |
+| Valid version-2 lock                                                          | PID probe succeeds, returns `EPERM`, or is otherwise indeterminate | Preserve the lock and stop                                                                                            |
+| Valid version-2 lock                                                          | PID probe returns `ESRCH`                                          | Re-read and revalidate the same PID and device/inode, remove the stale pathname, and retry exclusive acquisition once |
+| Legacy, empty, partial, malformed, oversized, unreadable, or non-regular lock | Untrusted or unusable metadata                                     | Preserve the path and require manual recovery                                                                         |
+| PID or device/inode changes during revalidation                               | Replacement evidence                                               | Preserve the replacement and stop                                                                                     |
+| Stale removal succeeds but the single retry loses                             | Concurrent winner                                                  | Preserve the winner and stop                                                                                          |
 
 Only a conclusive absent-PID result authorizes stale-path removal. PID reuse, unreaped zombies, permission restrictions, and ambiguous probes can therefore preserve a stale lock. Portable Node filesystem APIs cannot atomically unlink an exact open inode; PID plus device/inode revalidation narrows but does not eliminate the final check/unlink race. The lock makes no process-start, boot-identity, hard-link, zombie-specific inspection, exact-inode deletion, or power-loss recovery guarantee.
 

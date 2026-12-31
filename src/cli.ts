@@ -375,6 +375,9 @@ async function sendResultEmail(
 ): Promise<void> {
   if (email === undefined) return;
   if (input.dry_run && email.dry_runs === false) return;
+  // An unwritten result makes the command itself fail, whatever its outcome.
+  const succeeded = resultWritten && result.exit_code === 0;
+  if (succeeded && email.successes === false) return;
   try {
     await (dependencies.sendEmail ?? sendEmail)(
       email,

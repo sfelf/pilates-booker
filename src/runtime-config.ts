@@ -18,6 +18,7 @@ export type EmailSettings = Readonly<{
   from: EmailSender;
   to: readonly [string, ...string[]];
   dry_runs?: boolean;
+  successes?: boolean;
   smtp: Readonly<{
     host: string;
     port: number;

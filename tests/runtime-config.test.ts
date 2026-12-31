@@ -63,6 +63,8 @@ describe("parseRuntimeConfig", () => {
       }
     ],
     ["dry-run email left on", { email: { ...email, dry_runs: true } }],
+    ["success email left on", { email: { ...email, successes: true } }],
+    ["success email turned off", { email: { ...email, successes: false } }],
     ["a sender with a display name", { email: namedSender("Pilates Booker") }],
     [
       "punctuation in a display name",
@@ -145,6 +147,7 @@ describe("parseRuntimeConfig", () => {
     ["a fractional port", { ...email, smtp: { ...smtp, port: 46.5 } }],
     ["a string port", { ...email, smtp: { ...smtp, port: "465" } }],
     ["a string dry-run setting", { ...email, dry_runs: "false" }],
+    ["a string success setting", { ...email, successes: "false" }],
     ["a sender without a host", { ...email, from: "sender" }],
     ["a combined sender", { ...email, from: "Name <sender@example.com>" }],
     ["a combined recipient", { ...email, to: ["Name <first@example.com>"] }],
