@@ -1,4 +1,4 @@
-import { chromium, type Browser, type Page } from "playwright";
+import type { Browser, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createCalendarPage } from "../src/calendar-page.js";
@@ -7,6 +7,7 @@ import {
   calendarPageHtml,
   type CalendarFixtureOptions
 } from "./fixtures/calendar.js";
+import { launchOfflineChromium } from "./fixtures/offline-chromium.mjs";
 
 const calendarUrl = new URL(
   "https://app.arketa.co/iframe/synthetic-studio/calendar"
@@ -28,7 +29,7 @@ const request: DiscoveryBookingInput = {
 let browser: Browser;
 
 beforeAll(async () => {
-  browser = await chromium.launch({ headless: true });
+  browser = await launchOfflineChromium();
 });
 
 afterAll(async () => {
