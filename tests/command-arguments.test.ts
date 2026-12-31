@@ -2,7 +2,12 @@ import { win32 } from "node:path";
 
 import { describe, expect, test } from "vitest";
 
-import { parseCommandArguments } from "../src/command-arguments.js";
+import {
+  buildCommandArguments,
+  parseCommandArguments,
+  scanCommandArguments
+} from "../src/command-arguments.js";
+import type { RuntimeConfig } from "../src/runtime-config.js";
 
 const checkoutUrl =
   "https://app.arketa.co/iframe/example/calendar/checkout/FAKE_CHECKOUT_ID";
@@ -489,5 +494,161 @@ describe("parseCommandArguments", () => {
     ]
   ] as const)("rejects %s", (_name, argv) => {
     expect(parseCommandArguments(argv, environment)).toBeUndefined();
+  });
+});
+
+describe("runtime configuration precedence", () => {
+  const configuredCalendarUrl =
+    "https://app.arketa.co/iframe/configured/calendar";
+  const config: RuntimeConfig = {
+    calendar_url: configuredCalendarUrl,
+    allowed_packages: ["Configured First Pack", "Configured Second Pack"]
+  };
+  const classIdentity = [
+    "--class-name",
+    "Synthetic Reformer",
+    "--class-date",
+    "2026-09-30",
+    "--class-time",
+    "16:30"
+  ] as const;
+
+  function resolve(argv: readonly string[], selected?: RuntimeConfig) {
+    const scanned = scanCommandArguments(argv, environment);
+    return scanned === undefined
+      ? undefined
+      : buildCommandArguments(scanned, selected);
+  }
+
+  test("takes the calendar URL and ordered packages from the file", () => {
+    expect(resolve(classIdentity, config)?.input).toEqual({
+      entry_mode: "calendar",
+      calendar_url: configuredCalendarUrl,
+      class_name: "Synthetic Reformer",
+      class_date: "2026-09-30",
+      class_time: "16:30",
+      allowed_packages: ["Configured First Pack", "Configured Second Pack"],
+      permitted_actions: ["book", "waitlist"],
+      dry_run: false
+    });
+  });
+
+  test("matches the equivalent fully specified command", () => {
+    const flags = ["--dry-run", "--book-only", "--debug"] as const;
+    expect(resolve([...classIdentity, ...flags], config)).toEqual(
+      parseCommandArguments(
+        [
+          "--calendar-url",
+          configuredCalendarUrl,
+          ...classIdentity,
+          "--allow-package",
+          "Configured First Pack",
+          "--allow-package",
+          "Configured Second Pack",
+          ...flags
+        ],
+        environment
+      )
+    );
+  });
+
+  test("replaces the configured packages without merging", () => {
+    expect(
+      resolve([...classIdentity, "--allow-package", "Synthetic Pack"], config)
+        ?.input.allowed_packages
+    ).toEqual(["Synthetic Pack"]);
+  });
+
+  test("accepts a command-line package that repeats a configured one", () => {
+    expect(
+      resolve(
+        [...classIdentity, "--allow-package", "Configured Second Pack"],
+        config
+      )?.input.allowed_packages
+    ).toEqual(["Configured Second Pack"]);
+  });
+
+  test("replaces the configured calendar URL", () => {
+    expect(
+      resolve(["--calendar-url", calendarUrl, ...classIdentity], config)?.input
+    ).toMatchObject({
+      entry_mode: "calendar",
+      calendar_url: calendarUrl,
+      allowed_packages: ["Configured First Pack", "Configured Second Pack"]
+    });
+  });
+
+  test("uses each configured value independently", () => {
+    expect(
+      resolve([...classIdentity, "--allow-package", "Synthetic Pack"], {
+        calendar_url: configuredCalendarUrl
+      })?.input
+    ).toMatchObject({
+      calendar_url: configuredCalendarUrl,
+      allowed_packages: ["Synthetic Pack"]
+    });
+    expect(
+      resolve(["--calendar-url", calendarUrl, ...classIdentity], {
+        allowed_packages: ["Configured First Pack"]
+      })?.input
+    ).toMatchObject({
+      calendar_url: calendarUrl,
+      allowed_packages: ["Configured First Pack"]
+    });
+  });
+
+  test("ignores the configured calendar URL in direct checkout mode", () => {
+    expect(
+      resolve(
+        ["--booking-url", checkoutUrl, "--allow-package", "Synthetic Pack"],
+        config
+      )?.input
+    ).toEqual({
+      entry_mode: "checkout",
+      booking_url: checkoutUrl,
+      allowed_packages: ["Synthetic Pack"],
+      permitted_actions: ["book", "waitlist"],
+      dry_run: false
+    });
+    expect(resolve(["--booking-url", checkoutUrl], config)?.input).toEqual({
+      entry_mode: "checkout",
+      booking_url: checkoutUrl,
+      allowed_packages: ["Configured First Pack", "Configured Second Pack"],
+      permitted_actions: ["book", "waitlist"],
+      dry_run: false
+    });
+  });
+
+  test.each([
+    [
+      "no package in either source",
+      classIdentity,
+      { calendar_url: calendarUrl }
+    ],
+    ["no package and no file", ["--booking-url", checkoutUrl], undefined],
+    [
+      "an incomplete class identity",
+      ["--class-name", "Synthetic Reformer", "--class-date", "2026-09-30"],
+      config
+    ],
+    ["a configured URL with no class options", [], config],
+    [
+      "no calendar URL in either source",
+      classIdentity,
+      { allowed_packages: ["Configured First Pack"] }
+    ],
+    [
+      "a booking URL mixed with a class option",
+      ["--booking-url", checkoutUrl, "--class-name", "Synthetic Reformer"],
+      config
+    ]
+  ] as const)("rejects %s", (_name, argv, selected) => {
+    expect(resolve(argv, selected)).toBeUndefined();
+  });
+
+  test("keeps the scanned runtime and debug choices", () => {
+    expect(
+      resolve([...classIdentity, "--runtime", runtimeDir, "--debug"], config)
+    ).toMatchObject({ runtimeDir, debug: true });
   });
 });

@@ -32,7 +32,10 @@ export type ExecutionContext = Readonly<{
 export type CliExecutor = (context: ExecutionContext) => Promise<BookingResult>;
 
 export const CLI_FAILURE_DIAGNOSTIC = "Booking command failed." as const;
-export type CliDiagnostic = typeof CLI_FAILURE_DIAGNOSTIC;
+export const CONFIGURATION_FAILURE_DIAGNOSTIC =
+  "Configuration file is invalid." as const;
+export type CliDiagnostic =
+  typeof CLI_FAILURE_DIAGNOSTIC | typeof CONFIGURATION_FAILURE_DIAGNOSTIC;
 
 export type CliDependencies = Readonly<{
   execute?: CliExecutor;

@@ -1,13 +1,14 @@
 # Architecture
 
-Pilates Booker is one independent command invocation. The exact standalone `--version` informational path emits its build snapshot and exits without booking side effects. Otherwise, the application parses validated CLI values for direct checkout and calendar discovery modes, resolves one private runtime, acquires the exclusive profile lock, optionally initializes debug logging, resolves one Arketa checkout, optionally submits once, emits one schema-v2 result, and releases the lock.
+Pilates Booker is one independent command invocation. The exact standalone `--version` informational path emits its build snapshot and exits without booking side effects. Otherwise, the application scans the CLI options for direct checkout and calendar discovery modes, resolves one private runtime, reads that runtime's optional configuration file, validates the combined values, acquires the exclusive profile lock, optionally initializes debug logging, resolves one Arketa checkout, optionally submits once, emits one schema-v2 result, and releases the lock.
 
 ## Component ownership
 
 | Component | Owns |
 | --- | --- |
-| `command-arguments.ts` | Exact two-mode public options, strict entry validation, package order, and platform runtime defaults |
-| `command.ts` | Exact standalone version dispatch, parse-failure boundary, and fixed fallback diagnostic |
+| `command-arguments.ts` | Exact two-mode public options, option scanning, precedence of command-line values over configured values, strict entry validation, package order, and platform runtime defaults |
+| `runtime-config.ts` | Reading the optional runtime `config.json`, strict whole-file validation, and the absent, valid, or invalid outcome |
+| `command.ts` | Exact standalone version dispatch, the scan, configuration, and validation sequence, the parse-failure boundary, and the two fixed diagnostics |
 | `version.ts` | Authoritative source-package version access and compiled build-snapshot access |
 | `scripts/write-version-snapshot.mjs` | Minimal `dist/version.json` snapshot emitted from `package.json` after compilation |
 | `cli.ts` | Runtime paths, optional logger, lock lifecycle, in-memory execution stage, result validation, and stdout |
@@ -24,6 +25,10 @@ Pilates Booker is one independent command invocation. The exact standalone `--ve
 
 The command recognizes only the exact argument vector `['--version']` as informational, writes `pilates-booker <semver>` plus one newline to stdout, and exits 0 before booking argument parsing, runtime-path resolution, lock acquisition, debug-log initialization, browser launch, Arketa access, or workflow execution. Duplicate, combined, and extra-value forms remain invalid and use the fixed command diagnostic with exit 30.
 
+Booking commands are prepared in three steps. The option scan settles the option grammar and the runtime directory; an unknown, duplicated, or valueless option fails here with the fixed command diagnostic and the configuration file is not read. The command then reads `config.json` from the resolved runtime directory. A missing file or missing runtime directory means no configuration. Any other read failure, invalid JSON, an unknown key, or an invalid value fails with the separate fixed diagnostic `Configuration file is invalid.` and exit 30, whether or not the command line would have replaced the value. Finally the combined values are validated with the existing rules and any failure uses the fixed command diagnostic. The file is read once, read-only, before the lock is acquired, and is never written.
+
+Command-line values replace configured values per option. One or more `--allow-package` options replace the configured list without merging, and `--calendar-url` replaces the configured calendar URL. A configured calendar URL is consulted only when `--booking-url` is absent, so direct mode is unaffected by it. The resulting booking input is the same whether a value came from an option or from the file.
+
 The command validates all caller input before browser work. It acquires the exclusive runtime lock before requested debug logging is initialized, so browser entry resolution plus shared log initialization, append, and rotation remain serialized across invocations.
 
 Direct mode resolves the validated checkout immediately. Discovery mode validates the calendar URL, opens one persistent Chromium context and page, derives the displayed calendar week, navigates forward at most 12 weeks, inspects only the requested date region, and requires exactly one canonical class-name plus exact date/time match. Missing or ambiguous matches and invalid links produce `SAFE_STOP`; navigation, redirect, or readiness failures produce `TECHNICAL_FAILURE`.
@@ -34,7 +39,7 @@ Each stage transition is appended before execution continues. The allowed transi
 
 A technical failure before `SUBMITTING` produces `TECHNICAL_FAILURE`; a failure at or after `SUBMITTING` produces `CONFIRMATION_UNCERTAIN`. Evidence-free discovery non-selection and identity mismatch remain `SAFE_STOP`, not technical failure. The executor is never retried. Once stdout has accepted a complete result, a later diagnostic append failure cannot replace that response.
 
-The runtime contains the reusable authenticated `Profile/`, an exclusive `run.lock`, and debug logs only when requested. A current lock contains strict version-2 metadata with only the positive safe-integer owner PID. There is no local transaction replay or durable enrollment record. Repeated invocations inspect Arketa again, and Arketa's existing-enrollment state prevents another enrollment action.
+The runtime contains the reusable authenticated `Profile/`, an exclusive `run.lock`, an optional caller-maintained `config.json`, and debug logs only when requested. A current lock contains strict version-2 metadata with only the positive safe-integer owner PID. There is no local transaction replay or durable enrollment record. Repeated invocations inspect Arketa again, and Arketa's existing-enrollment state prevents another enrollment action.
 
 ## Runtime-lock lifecycle
 
