@@ -1,9 +1,12 @@
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { runCli } from "../src/cli.js";
 import {
+  COMMAND_CONFIGURATION_DIAGNOSTIC,
   COMMAND_FAILURE_DIAGNOSTIC,
   reportCommandDiagnostic,
   runCommand
@@ -25,8 +28,22 @@ const validArguments = [
   "--dry-run"
 ] as const;
 
-afterEach(() => {
+// Commands without `--runtime` resolve the platform default from the
+// environment. Point it at an empty directory so no test reads a real
+// runtime's configuration file.
+let isolatedHome: string;
+
+beforeEach(async () => {
+  isolatedHome = await mkdtemp(join(tmpdir(), "pilates-command-home-"));
+  vi.stubEnv("HOME", isolatedHome);
+  vi.stubEnv("XDG_STATE_HOME", isolatedHome);
+  vi.stubEnv("LOCALAPPDATA", isolatedHome);
+});
+
+afterEach(async () => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  await rm(isolatedHome, { recursive: true, force: true });
 });
 
 it("builds the public executable before the test suite", async () => {
@@ -349,4 +366,258 @@ it("converts an unexpected CLI rejection to the fixed diagnostic", async () => {
   expect(stderr).toHaveBeenCalledOnce();
   expect(stderr).toHaveBeenCalledWith(COMMAND_FAILURE_DIAGNOSTIC);
   expect(stderr.mock.calls.flat().join("\n")).not.toContain(privateFailure);
+});
+
+const configuredCalendarUrl =
+  "https://app.arketa.co/iframe/configured/calendar";
+
+const safeStop = {
+  schema_version: 2 as const,
+  outcome: "SAFE_STOP" as const,
+  exit_code: 20 as const,
+  action_submitted: false as const,
+  confirmation_verified: false as const,
+  safety_checks: {
+    approved_package_verified: false as const,
+    no_charge: false as const,
+    cancellation_policy_accepted: false as const
+  },
+  details: "Booking stopped safely." as const
+};
+
+function stoppingWorkflow() {
+  const execute = vi.fn(
+    async (context: { advance(stage: "VALIDATED"): Promise<void> }) => {
+      await context.advance("VALIDATED");
+      return safeStop;
+    }
+  );
+  const emitResult = vi.fn(async () => undefined);
+  const acquireLock = vi.fn(async () => ({
+    release: async () => ({ released: true as const })
+  }));
+  return { execute, emitResult, acquireLock };
+}
+
+function executedInput(execute: { mock: { calls: unknown[][] } }): unknown {
+  return (execute.mock.calls[0]?.[0] as { input: unknown }).input;
+}
+
+it("fills omitted options from the runtime configuration file", async () => {
+  await writeFile(
+    join(isolatedHome, "config.json"),
+    JSON.stringify({
+      calendar_url: configuredCalendarUrl,
+      allowed_packages: ["Configured First Pack", "Configured Second Pack"]
+    })
+  );
+  const { execute, emitResult, acquireLock } = stoppingWorkflow();
+
+  expect(
+    await runCommand(
+      [
+        "--class-name",
+        "Synthetic Reformer",
+        "--class-date",
+        "2026-09-30",
+        "--class-time",
+        "16:30",
+        "--runtime",
+        isolatedHome
+      ],
+      { execute, emitResult, acquireLock }
+    )
+  ).toBe(20);
+
+  expect(executedInput(execute)).toEqual({
+    entry_mode: "calendar",
+    calendar_url: configuredCalendarUrl,
+    class_name: "Synthetic Reformer",
+    class_date: "2026-09-30",
+    class_time: "16:30",
+    allowed_packages: ["Configured First Pack", "Configured Second Pack"],
+    permitted_actions: ["book", "waitlist"],
+    dry_run: false
+  });
+});
+
+it("reads the configuration file of the selected runtime only", async () => {
+  const loadConfig = vi.fn(async () => ({
+    status: "valid" as const,
+    config: { allowed_packages: ["Configured First Pack"] as const }
+  }));
+  const { execute, emitResult, acquireLock } = stoppingWorkflow();
+
+  expect(
+    await runCommand(
+      ["--booking-url", checkoutUrl, "--runtime", "/private/runtime"],
+      { execute, emitResult, acquireLock, loadConfig }
+    )
+  ).toBe(20);
+
+  expect(loadConfig).toHaveBeenCalledOnce();
+  expect(loadConfig).toHaveBeenCalledWith("/private/runtime");
+  expect(executedInput(execute)).toMatchObject({
+    entry_mode: "checkout",
+    allowed_packages: ["Configured First Pack"]
+  });
+});
+
+it("lets command-line values replace the configured values", async () => {
+  const loadConfig = vi.fn(async () => ({
+    status: "valid" as const,
+    config: {
+      calendar_url: configuredCalendarUrl,
+      allowed_packages: ["Configured First Pack"] as const
+    }
+  }));
+  const { execute, emitResult, acquireLock } = stoppingWorkflow();
+
+  expect(
+    await runCommand([...validArguments], {
+      execute,
+      emitResult,
+      acquireLock,
+      loadConfig
+    })
+  ).toBe(20);
+
+  expect(executedInput(execute)).toEqual({
+    entry_mode: "checkout",
+    booking_url: checkoutUrl,
+    allowed_packages: ["Synthetic Package"],
+    permitted_actions: ["book", "waitlist"],
+    dry_run: true
+  });
+});
+
+it.each([
+  ["a command that needs the file", ["--booking-url", checkoutUrl]],
+  ["a complete command line", [...validArguments]]
+])(
+  "stops on an invalid configuration file for %s",
+  async (_description, argv) => {
+    await writeFile(join(isolatedHome, "config.json"), "{ not json");
+    const acquireLock = vi.fn();
+    const execute = vi.fn();
+    const emitResult = vi.fn();
+    const reportDiagnostic = vi.fn();
+
+    expect(
+      await runCommand([...argv, "--runtime", isolatedHome], {
+        acquireLock,
+        execute,
+        emitResult,
+        reportDiagnostic
+      })
+    ).toBe(30);
+
+    expect(runCli).not.toHaveBeenCalled();
+    expect(acquireLock).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(emitResult).not.toHaveBeenCalled();
+    expect(reportDiagnostic).toHaveBeenCalledOnce();
+    expect(reportDiagnostic).toHaveBeenCalledWith(
+      COMMAND_CONFIGURATION_DIAGNOSTIC
+    );
+  }
+);
+
+it("uses a configuration diagnostic distinct from the command diagnostic", () => {
+  expect(COMMAND_CONFIGURATION_DIAGNOSTIC).toBe(
+    "Configuration file is invalid."
+  );
+  expect(COMMAND_CONFIGURATION_DIAGNOSTIC).not.toBe(COMMAND_FAILURE_DIAGNOSTIC);
+});
+
+it("treats a failing configuration reader as an invalid file", async () => {
+  const privateFailure = "synthetic private configuration read failure";
+  const acquireLock = vi.fn();
+  const reportDiagnostic = vi.fn();
+
+  expect(
+    await runCommand([...validArguments], {
+      acquireLock,
+      reportDiagnostic,
+      loadConfig: async () => {
+        throw new Error(privateFailure);
+      }
+    })
+  ).toBe(30);
+
+  expect(acquireLock).not.toHaveBeenCalled();
+  expect(reportDiagnostic).toHaveBeenCalledOnce();
+  expect(reportDiagnostic).toHaveBeenCalledWith(
+    COMMAND_CONFIGURATION_DIAGNOSTIC
+  );
+});
+
+it("keeps the command diagnostic for option errors without reading the file", async () => {
+  const loadConfig = vi.fn(async () => ({ status: "invalid" as const }));
+  const reportDiagnostic = vi.fn();
+
+  expect(
+    await runCommand(["--unknown"], { loadConfig, reportDiagnostic })
+  ).toBe(30);
+
+  expect(loadConfig).not.toHaveBeenCalled();
+  expect(reportDiagnostic).toHaveBeenCalledOnce();
+  expect(reportDiagnostic).toHaveBeenCalledWith(COMMAND_FAILURE_DIAGNOSTIC);
+});
+
+it("keeps the command diagnostic when a valid file leaves the request incomplete", async () => {
+  const acquireLock = vi.fn();
+  const reportDiagnostic = vi.fn();
+
+  expect(
+    await runCommand(["--class-name", "Synthetic Reformer"], {
+      acquireLock,
+      reportDiagnostic,
+      loadConfig: async () => ({
+        status: "valid" as const,
+        config: {
+          calendar_url: configuredCalendarUrl,
+          allowed_packages: ["Configured First Pack"] as const
+        }
+      })
+    })
+  ).toBe(30);
+
+  expect(acquireLock).not.toHaveBeenCalled();
+  expect(reportDiagnostic).toHaveBeenCalledWith(COMMAND_FAILURE_DIAGNOSTIC);
+});
+
+it("prints the version without reading the configuration file", async () => {
+  const loadConfig = vi.fn(async () => ({ status: "invalid" as const }));
+  const emitVersion = vi.fn(async () => undefined);
+
+  expect(await runCommand(["--version"], { emitVersion, loadConfig })).toBe(0);
+
+  expect(emitVersion).toHaveBeenCalledOnce();
+  expect(loadConfig).not.toHaveBeenCalled();
+});
+
+it("discloses neither the configuration path nor a rejected value", async () => {
+  const rejectedValue = "synthetic-rejected-configuration-value";
+  await writeFile(
+    join(isolatedHome, "config.json"),
+    JSON.stringify({ calendar_url: rejectedValue })
+  );
+  const stdout = vi.spyOn(console, "log").mockImplementation(() => undefined);
+  const stderr = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const emitResult = vi.fn();
+
+  expect(
+    await runCommand([...validArguments, "--runtime", isolatedHome], {
+      emitResult
+    })
+  ).toBe(30);
+
+  expect(emitResult).not.toHaveBeenCalled();
+  expect(stdout).not.toHaveBeenCalled();
+  expect(stderr).toHaveBeenCalledOnce();
+  expect(stderr).toHaveBeenCalledWith(COMMAND_CONFIGURATION_DIAGNOSTIC);
+  const written = stderr.mock.calls.flat().join("\n");
+  expect(written).not.toContain(rejectedValue);
+  expect(written).not.toContain(isolatedHome);
 });

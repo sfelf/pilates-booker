@@ -8,6 +8,7 @@ export type RuntimeEnvironment = Readonly<{
 export type RuntimePathsV2 = Readonly<{
   baseDir: string;
   profileDir: string;
+  configFile: string;
   lockFile: string;
   logFile: string;
   rotatedLogFile: string;
@@ -67,6 +68,7 @@ export function resolveRuntimePaths(base: string): RuntimePathsV2 {
   return {
     baseDir,
     profileDir: pathApi.join(baseDir, "Profile"),
+    configFile: pathApi.join(baseDir, "config.json"),
     lockFile: pathApi.join(baseDir, "run.lock"),
     logFile: pathApi.join(baseDir, "pilates-booker.log"),
     rotatedLogFile: pathApi.join(baseDir, "pilates-booker.log.1")
