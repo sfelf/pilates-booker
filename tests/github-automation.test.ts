@@ -3,18 +3,16 @@ import { readFile, readdir } from "node:fs/promises";
 import { parse } from "yaml";
 import { expect, test } from "vitest";
 
-const CHECKOUT_ACTION =
-  "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
-const SETUP_NODE_ACTION =
-  "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce";
-const DEPENDENCY_REVIEW_ACTION =
-  "actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec";
-const CODEQL_INIT_ACTION =
-  "github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c";
-const CODEQL_ANALYZE_ACTION =
-  "github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c";
-const CODECOV_ACTION =
-  "codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5";
+// Actions are identified by name only. Dependabot changes their commit SHAs
+// and version comments routinely, so those are checked for shape, not value.
+const CHECKOUT_ACTION = "actions/checkout";
+const SETUP_NODE_ACTION = "actions/setup-node";
+const DEPENDENCY_REVIEW_ACTION = "actions/dependency-review-action";
+const CODEQL_INIT_ACTION = "github/codeql-action/init";
+const CODEQL_ANALYZE_ACTION = "github/codeql-action/analyze";
+const CODECOV_ACTION = "codecov/codecov-action";
+const SAMPLE_PINNED_ACTION = `${CHECKOUT_ACTION}@0123456789abcdef0123456789abcdef01234567`;
+const OTHER_SAMPLE_PIN = "89abcdef0123456789abcdef0123456789abcdef";
 const READ_ONLY_PERMISSIONS = { contents: "read" };
 const CI_PERMISSIONS = { contents: "read", "id-token": "write" };
 const CODEQL_PERMISSIONS = {
@@ -157,6 +155,59 @@ function actionOccurrences(source: string): ActionOccurrence[] {
   });
 }
 
+function actionName(reference: string): string {
+  const separator = reference.lastIndexOf("@");
+
+  return separator === -1 ? reference : reference.slice(0, separator);
+}
+
+function actionNames(value: unknown): string[] {
+  return actionReferences(value).map(actionName);
+}
+
+function pinnedActions(source: string): { action: string; line: number }[] {
+  return actionOccurrences(source).map(({ line, reference }) => ({
+    line,
+    action: actionName(reference)
+  }));
+}
+
+function stepUsing(
+  steps: NonNullable<Job["steps"]>,
+  action: string
+): NonNullable<Job["steps"]>[number] | undefined {
+  return steps.find(
+    ({ uses }) => typeof uses === "string" && actionName(uses) === action
+  );
+}
+
+function assertSharedPin(source: string, actions: readonly string[]): void {
+  const pins = actionOccurrences(source)
+    .filter(({ reference }) => actions.includes(actionName(reference)))
+    .map(({ reference, versionComment }) => ({
+      sha: reference.slice(actionName(reference).length + 1),
+      versionComment
+    }));
+
+  expect(pins).toHaveLength(actions.length);
+  expect(new Set(pins.map(({ sha }) => sha)).size).toBe(1);
+  expect(new Set(pins.map(({ versionComment }) => versionComment)).size).toBe(
+    1
+  );
+}
+
+function caretMajor(range: unknown): number | undefined {
+  const match =
+    typeof range === "string" ? range.match(/^\^(\d+)\.\d+\.\d+$/u) : null;
+
+  return match?.[1] === undefined ? undefined : Number(match[1]);
+}
+
+function assertSameCaretMajor(first: unknown, second: unknown): void {
+  expect(caretMajor(first)).toBeTypeOf("number");
+  expect(caretMajor(second)).toBe(caretMajor(first));
+}
+
 function permissionOccurrences(
   value: unknown,
   path: string[] = []
@@ -282,7 +333,7 @@ test("discovers a safe in-memory .yaml workflow without creating a fixture file"
 jobs:
   validate:
     steps:
-      - uses: ${CHECKOUT_ACTION} # v7
+      - uses: ${SAMPLE_PINNED_ACTION} # v7
 `;
     }
   );
@@ -331,8 +382,8 @@ test("rejects a duplicate action occurrence missing its adjacent version comment
   const source = `jobs:
   validate:
     steps:
-      - uses: ${CHECKOUT_ACTION} # v7
-      - uses: ${CHECKOUT_ACTION}
+      - uses: ${SAMPLE_PINNED_ACTION} # v7
+      - uses: ${SAMPLE_PINNED_ACTION}
 `;
 
   expect(() =>
@@ -344,12 +395,66 @@ test("rejects a non-version action comment", () => {
   const source = `jobs:
   validate:
     steps:
-      - uses: ${CHECKOUT_ACTION} # velocity
+      - uses: ${SAMPLE_PINNED_ACTION} # velocity
 `;
 
   expect(() =>
     assertImmutableActionReferences(parse(source) as Workflow, source)
   ).toThrow();
+});
+
+test("identifies an action by name whatever its pin", () => {
+  const source = `jobs:
+  validate:
+    steps:
+      - uses: ${SAMPLE_PINNED_ACTION} # v7
+      - uses: ${CHECKOUT_ACTION}@${OTHER_SAMPLE_PIN} # v7.2.1
+`;
+
+  expect(pinnedActions(source)).toEqual([
+    { line: 4, action: CHECKOUT_ACTION },
+    { line: 5, action: CHECKOUT_ACTION }
+  ]);
+  expect(actionNames(parse(source))).toEqual([
+    CHECKOUT_ACTION,
+    CHECKOUT_ACTION
+  ]);
+});
+
+test.each([
+  ["different commits", OTHER_SAMPLE_PIN, "# v4.1.0"],
+  [
+    "different version comments",
+    "0123456789abcdef0123456789abcdef01234567",
+    "# v4.2.0"
+  ]
+])("rejects paired actions pinned to %s", (_description, sha, comment) => {
+  const pair = [CODEQL_INIT_ACTION, CODEQL_ANALYZE_ACTION];
+  const source = `jobs:
+  codeql:
+    steps:
+      - uses: ${CODEQL_INIT_ACTION}@0123456789abcdef0123456789abcdef01234567 # v4.1.0
+      - uses: ${CODEQL_ANALYZE_ACTION}@${sha} ${comment}
+`;
+
+  expect(() => assertSharedPin(source, pair)).toThrow();
+  expect(() =>
+    assertSharedPin(
+      source.replace(
+        `${sha} ${comment}`,
+        "0123456789abcdef0123456789abcdef01234567 # v4.1.0"
+      ),
+      pair
+    )
+  ).not.toThrow();
+});
+
+test("accepts coverage and test runner ranges on one major only", () => {
+  expect(() => assertSameCaretMajor("^5.1.2", "^5.0.0")).not.toThrow();
+  expect(() => assertSameCaretMajor("^5.9.0", "^5.10.3")).not.toThrow();
+  expect(() => assertSameCaretMajor("^6.0.0", "^5.4.0")).toThrow();
+  expect(() => assertSameCaretMajor("5.1.2", "5.1.2")).toThrow();
+  expect(() => assertSameCaretMajor(undefined, undefined)).toThrow();
 });
 
 test.each([
@@ -380,30 +485,17 @@ test("rejects a job-level contents: write permission override", () => {
 test("limits CI permissions to source reads and Codecov OIDC", async () => {
   const source = await readFile(ciFile, "utf8");
   const ci = parse(source) as Workflow;
-  const references = actionReferences(ci);
 
   assertExactWorkflowPermissions(ci, CI_PERMISSIONS);
-  expect(references).toEqual([
+  expect(actionNames(ci)).toEqual([
     CHECKOUT_ACTION,
     SETUP_NODE_ACTION,
     CODECOV_ACTION
   ]);
-  expect(actionOccurrences(source)).toEqual([
-    {
-      line: 22,
-      reference: CHECKOUT_ACTION,
-      versionComment: "# v7"
-    },
-    {
-      line: 23,
-      reference: SETUP_NODE_ACTION,
-      versionComment: "# v7"
-    },
-    {
-      line: 36,
-      reference: CODECOV_ACTION,
-      versionComment: "# v7.1.1"
-    }
+  expect(pinnedActions(source)).toEqual([
+    { line: 22, action: CHECKOUT_ACTION },
+    { line: 23, action: SETUP_NODE_ACTION },
+    { line: 36, action: CODECOV_ACTION }
   ]);
 });
 
@@ -423,15 +515,17 @@ test("runs explicit V8 coverage and fails CI when the public Codecov upload fail
   expect(packageJson.scripts?.["test:coverage"]).toBe(
     "vitest run --coverage.enabled --coverage.provider=v8 --coverage.include=src --coverage.reporter=text --coverage.reporter=lcov"
   );
-  expect(packageJson.devDependencies?.["@vitest/coverage-v8"]).toBe("^5.1.2");
-  expect(packageJson.devDependencies?.vitest).toBe("^5.0.0");
+  assertSameCaretMajor(
+    packageJson.devDependencies?.["@vitest/coverage-v8"],
+    packageJson.devDependencies?.vitest
+  );
   expect(steps.map(({ run }) => run).filter(Boolean)).toContain(
     "npm run test:coverage"
   );
-  expect(steps.find(({ uses }) => uses === CODECOV_ACTION)).toEqual({
+  expect(stepUsing(steps, CODECOV_ACTION)).toEqual({
     if: "matrix.node-version == '22.13.0'",
     name: "Upload coverage to Codecov",
-    uses: CODECOV_ACTION,
+    uses: expect.stringMatching(ACTION_REFERENCE),
     with: {
       disable_search: true,
       fail_ci_if_error: true,
@@ -451,11 +545,11 @@ test("validates supported Node releases and preserves the required aggregate gat
     "fail-fast": false,
     matrix: { "node-version": ["22.13.0", "24", "26"] }
   });
-  expect(steps.find(({ uses }) => uses === SETUP_NODE_ACTION)?.with).toEqual({
+  expect(stepUsing(steps, SETUP_NODE_ACTION)?.with).toEqual({
     cache: "npm",
     "node-version": "${{ matrix.node-version }}"
   });
-  expect(steps.find(({ uses }) => uses === CODECOV_ACTION)?.if).toBe(
+  expect(stepUsing(steps, CODECOV_ACTION)?.if).toBe(
     "matrix.node-version == '22.13.0'"
   );
   expect(ci.jobs?.validate).toEqual({
@@ -521,15 +615,9 @@ test("runs high-severity dependency review only for public pull requests", async
   expect(dependencyReview?.if).toBe(
     "${{ github.event.repository.visibility == 'public' }}"
   );
-  expect(actionReferences(dependencyReview)).toEqual([
-    DEPENDENCY_REVIEW_ACTION
-  ]);
-  expect(actionOccurrences(source)).toEqual([
-    {
-      line: 14,
-      reference: DEPENDENCY_REVIEW_ACTION,
-      versionComment: "# v5.0.1"
-    }
+  expect(actionNames(dependencyReview)).toEqual([DEPENDENCY_REVIEW_ACTION]);
+  expect(pinnedActions(source)).toEqual([
+    { line: 14, action: DEPENDENCY_REVIEW_ACTION }
   ]);
   expect(dependencyReview?.steps?.[0]?.with).toEqual({
     "fail-on-severity": "high"
@@ -560,29 +648,18 @@ test("runs JavaScript and TypeScript CodeQL only for public repository events", 
   expect((codeql as { "runs-on"?: unknown } | undefined)?.["runs-on"]).toBe(
     "ubuntu-latest"
   );
-  expect(actionReferences(codeql)).toEqual([
+  expect(actionNames(codeql)).toEqual([
     CHECKOUT_ACTION,
     CODEQL_INIT_ACTION,
     CODEQL_ANALYZE_ACTION
   ]);
   expect(codeql?.steps).toHaveLength(3);
-  expect(actionOccurrences(source)).toEqual([
-    {
-      line: 26,
-      reference: CHECKOUT_ACTION,
-      versionComment: "# v7"
-    },
-    {
-      line: 28,
-      reference: CODEQL_INIT_ACTION,
-      versionComment: "# v4.39.7"
-    },
-    {
-      line: 32,
-      reference: CODEQL_ANALYZE_ACTION,
-      versionComment: "# v4.39.7"
-    }
+  expect(pinnedActions(source)).toEqual([
+    { line: 26, action: CHECKOUT_ACTION },
+    { line: 28, action: CODEQL_INIT_ACTION },
+    { line: 32, action: CODEQL_ANALYZE_ACTION }
   ]);
+  assertSharedPin(source, [CODEQL_INIT_ACTION, CODEQL_ANALYZE_ACTION]);
   expect(codeql?.steps?.[1]?.with).toEqual({
     languages: "javascript-typescript"
   });
