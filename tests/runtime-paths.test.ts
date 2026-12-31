@@ -69,13 +69,20 @@ describe("v0.2.0 runtime paths", () => {
     );
   });
 
-  test("derives only profile, lock, and debug-log paths", () => {
+  test("derives only profile, configuration, lock, and debug-log paths", () => {
     expect(resolveRuntimePaths("/private/runtime")).toEqual({
       baseDir: "/private/runtime",
       profileDir: "/private/runtime/Profile",
+      configFile: "/private/runtime/config.json",
       lockFile: "/private/runtime/run.lock",
       logFile: "/private/runtime/pilates-booker.log",
       rotatedLogFile: "/private/runtime/pilates-booker.log.1"
     });
+  });
+
+  test("derives the configuration path for a Windows base", () => {
+    expect(resolveRuntimePaths("C:\\Private\\Pilates Booker").configFile).toBe(
+      "C:\\Private\\Pilates Booker\\config.json"
+    );
   });
 });

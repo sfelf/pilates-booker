@@ -806,6 +806,111 @@ describe.each(discoveryScenarios)(
   }
 );
 
+describe("public command with a runtime configuration file", () => {
+  const scenario = discoveryScenarios[0];
+  if (scenario === undefined) throw new Error("missing discovery scenario");
+  const classIdentity = [
+    "--class-name",
+    discoveryObservedClass.name,
+    "--class-date",
+    discoveryObservedClass.date,
+    "--class-time",
+    discoveryObservedClass.start_time
+  ];
+  const discoveryFixture = () => ({
+    calendarHtml: calendarPageHtml({
+      startWeek: scenario.startWeek,
+      classes: scenario.classes
+    }),
+    checkoutHtml: bookingPageHtml({
+      action: scenario.action,
+      myselfSelected: false,
+      injuries: [""],
+      selectedPackageRows: [],
+      classDate: discoveryObservedClass.date
+    })
+  });
+
+  test("takes the calendar URL and packages from config.json", async () => {
+    const runtime = await mkdtemp(join(tmpdir(), "pilates-config-e2e-"));
+    await writeFile(
+      join(runtime, "config.json"),
+      JSON.stringify({
+        calendar_url: discoveryCalendarUrl,
+        allowed_packages: ["Studio / 10-Class Pack"]
+      }),
+      "utf8"
+    );
+
+    const invocation = await runBuiltCommand(
+      [...classIdentity, "--runtime", runtime, "--dry-run"],
+      scenario.action,
+      discoveryFixture()
+    );
+
+    expect(invocation.exitCode).toBe(0);
+    expect(invocation.stderr).toBe("");
+    expect(JSON.parse(invocation.stdout)).toEqual(scenario.expected);
+    expect(invocation.observation).toEqual(scenario.observation);
+  });
+
+  test("lets command-line options replace both configured values", async () => {
+    const runtime = await mkdtemp(join(tmpdir(), "pilates-config-e2e-"));
+    await writeFile(
+      join(runtime, "config.json"),
+      JSON.stringify({
+        calendar_url: "https://app.arketa.co/iframe/configured/calendar",
+        allowed_packages: ["Configured Unused Pack"]
+      }),
+      "utf8"
+    );
+
+    const invocation = await runBuiltCommand(
+      [
+        "--calendar-url",
+        discoveryCalendarUrl,
+        ...classIdentity,
+        "--allow-package",
+        "Studio / 10-Class Pack",
+        "--runtime",
+        runtime,
+        "--dry-run"
+      ],
+      scenario.action,
+      discoveryFixture()
+    );
+
+    expect(invocation.exitCode).toBe(0);
+    expect(invocation.stderr).toBe("");
+    expect(JSON.parse(invocation.stdout)).toEqual(scenario.expected);
+  });
+
+  test("stops before any browser work when config.json is invalid", async () => {
+    const runtime = await mkdtemp(join(tmpdir(), "pilates-config-e2e-"));
+    await writeFile(join(runtime, "config.json"), "{ not json", "utf8");
+
+    await expect(
+      runBuiltCommand(
+        [
+          "--calendar-url",
+          discoveryCalendarUrl,
+          ...classIdentity,
+          "--allow-package",
+          "Studio / 10-Class Pack",
+          "--runtime",
+          runtime,
+          "--dry-run"
+        ],
+        scenario.action,
+        discoveryFixture()
+      )
+    ).rejects.toThrow(
+      "Built command failed before observation (exit code 30; stdout <empty>; stderr <captured>)"
+    );
+    expect(await readdir(runtime)).toEqual(["config.json"]);
+  });
+});
+
 test("a repeated built command reconciles through authoritative Arketa evidence", async () => {
   const runtime = await mkdtemp(join(tmpdir(), "pilates-repeat-e2e-"));
   const argv = [

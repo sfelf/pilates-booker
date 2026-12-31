@@ -11,7 +11,8 @@ Pilates Booker is a reliable personal tool for a private, single-user runtime. I
 | Displayed calendar week and listings | Arketa; constrained untrusted page state | Bound forward navigation and select exactly one visible class | Inspection only; exclude raw listings, HTML, rejected values, and normalized forms |
 | Discovered checkout URL | Arketa; untrusted until strict same-studio validation | Navigate internally to the selected checkout and bind result evidence | Keep internal; exclude from results and rejected-value diagnostics |
 | Runtime path | Caller or platform environment; untrusted until resolution | Select private profile, lock, and log locations | Preserve only the resolved absolute path; never derive paths from lock input |
-| Allowed packages | Caller; validated and ordered | Authorize first eligible package | Preserve canonical safe text in preference order |
+| Allowed packages | Caller, by option or runtime configuration file; validated and ordered | Authorize first eligible package | Preserve canonical safe text in preference order |
+| Runtime configuration file | Caller-maintained `config.json` in the private runtime; untrusted until strict whole-file validation | Supply the calendar URL and allowed packages when the matching option is absent | Preserve only validated values, exactly as for the matching options; never emit the path, raw content, parse errors, or rejected values; use a fixed configuration diagnostic |
 | Class/package observations | Arketa; constrained untrusted page text | Drive selection and result evidence | Preserve accepted printable text; never emit decoded inspection forms |
 | Controls and confirmation | Arketa DOM | Authorize one click and classify confirmation | Emit fixed booleans/outcomes only |
 | Runtime-lock PID | Current process or untrusted lock file | Write owner metadata and probe candidate-owner liveness | Accept only a positive safe integer; never return lock input, and project only allowlisted numeric process IDs in opt-in diagnostics |
@@ -22,6 +23,8 @@ Pilates Booker is a reliable personal tool for a private, single-user runtime. I
 | HTML, screenshots, traces | Bulk untrusted browser state | Not required | Excluded |
 
 ## Booking authorization
+
+The allowed packages come from `--allow-package` options or, when none is given, from the runtime configuration file. Options replace the configured list entirely, so the two sources are never combined into one authorization. A configuration file that is present but invalid stops every booking command before browser work.
 
 A live click requires one supported action permitted by the invocation, the uniquely selected `Myself` target, a non-empty injury field, accepted cancellation policy, and the first allowed active class package with a positive safe-integer balance. Positive approved balance is the supported no-charge evidence. Missing, disabled, duplicate, contradictory, or unsupported state stops before submission.
 
@@ -41,7 +44,7 @@ Debug logging is opt-in, bounded to a 1 MiB current file and one `.1` generation
 
 ## Guarantees
 
-- strict CLI and Arketa URL validation before browser work;
+- strict CLI, configuration-file, and Arketa URL validation before browser work;
 - read-only, forward-only, 12-week-bounded calendar discovery with exactly-one selection;
 - one persistent browser context and page from discovery through checkout identity reverification;
 - private reusable browser profile and exclusive process lock;

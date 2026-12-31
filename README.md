@@ -63,7 +63,7 @@ node dist/main.js --runtime "/absolute/private/path" --booking-url "https://app.
 
 ## Command
 
-Choose exactly one entry mode and start with a dry run. Shared options such as `--allow-package`, `--book-only`, `--dry-run`, `--runtime`, and `--debug` work in both modes.
+Choose exactly one entry mode and start with a dry run. Shared options such as `--allow-package`, `--book-only`, `--dry-run`, `--runtime`, and `--debug` work in both modes. An optional [configuration file](#configuration-file) can supply the calendar URL and the allowed packages.
 
 ### Version
 
@@ -110,6 +110,43 @@ node dist/main.js --booking-url "https://app.arketa.co/iframe/STUDIO/calendar/ch
 ```
 
 By default both booking and waitlisting are allowed. Add `--book-only` to stop safely instead of joining a waitlist. Add `--runtime "/absolute/private/path"` to override the platform default.
+
+### Configuration file
+
+The studio calendar URL and the allowed packages rarely change between runs. You can keep them in an optional `config.json` placed directly inside the runtime directory instead of repeating them on every command:
+
+| Platform | Default location                                                   |
+| -------- | ------------------------------------------------------------------ |
+| macOS    | `$HOME/Library/Application Support/Pilates Booker/config.json`     |
+| Linux    | `${XDG_STATE_HOME:-$HOME/.local/state}/pilates-booker/config.json` |
+| Windows  | `%LOCALAPPDATA%\Pilates Booker\config.json`                        |
+
+With `--runtime`, the file is read from that directory instead. Pilates Booker never creates or changes the file.
+
+```json
+{
+  "calendar_url": "https://app.arketa.co/iframe/STUDIO/calendar",
+  "allowed_packages": ["10-Class Pack", "5-Class Pack"]
+}
+```
+
+Both keys are optional and no other key is accepted. `allowed_packages` lists packages in preference order and follows the same rules as `--allow-package`; `calendar_url` follows the same rules as `--calendar-url`. With that file in place, a discovery command needs only the class identity:
+
+```text
+node dist/main.js --class-name "CLASS_NAME" --class-date "2026-09-30" --class-time "16:30" --dry-run
+```
+
+Command-line options always take precedence over the file:
+
+- Any `--allow-package` replaces the whole configured list. The two lists are never merged.
+- `--calendar-url` replaces the configured calendar URL.
+- With `--booking-url`, the configured calendar URL is ignored and direct checkout mode works as described above. Configured packages still apply when no `--allow-package` is given.
+
+Every other option, including the class name, date, and time, `--dry-run`, and `--book-only`, is accepted only on the command line.
+
+A missing file changes nothing. A file that is present but unreadable, not valid JSON, or invalid in any key or value stops every booking command before any browser work with `Configuration file is invalid.` and exit 30, even when the command line supplies both values. Fix or remove the file to continue.
+
+The configured packages authorize which package a live run may use, exactly as `--allow-package` does. After editing the file, run a dry run and check `package_selected` and `packages_before` in the result before relying on it unattended.
 
 ## Results and exits
 
@@ -178,6 +215,7 @@ The log may contain the validated mode-specific command arguments, complete book
 | Symptom or exit                        | Meaning and action                                                                                                                                                                                                                                                                                                                          |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Booking command failed.` with no JSON | Argument parsing, runtime-path resolution, or stdout transport failed. Check argument spelling and the runtime path. When stdout remains available, a debug logger initialization failure produces a schema-version-2 `TECHNICAL_FAILURE` result with exit 30.                                                                              |
+| `Configuration file is invalid.`       | The runtime's `config.json` exists but is unreadable, is not valid JSON, has an unknown key, or holds an invalid calendar URL or package list. No booking work started. Fix or remove the file.                                                                                                                                             |
 | Exit 20                                | Discovery found zero or multiple exact matches, exceeded its horizon, rejected a checkout link or identity, or the checkout was unsupported, ambiguous, ineligible, or disallowed by `--book-only`; no submission occurred.                                                                                                                 |
 | Exit 30                                | A browser launch, calendar or checkout navigation/readiness failure, or another failure escaped the workflow before submission; no submission occurred. Checkout inspection and preparation safety failures produce exit 20 instead.                                                                                                        |
 | Exit 40                                | Do not infer failure. Run the utility again and let Arketa report existing enrollment or offer an action.                                                                                                                                                                                                                                   |

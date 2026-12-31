@@ -1,6 +1,10 @@
 import { isAbsolute, win32 } from "node:path";
 
-import { normalizePackageNameForComparison } from "./package-selection.js";
+import {
+  hasDistinctPackageNames,
+  normalizePackageNameForComparison
+} from "./package-selection.js";
+import type { RuntimeConfig } from "./runtime-config.js";
 import { projectSafeText } from "./safe-text.js";
 import { validateCalendarPageUrl, validateCheckoutUrl } from "./url-policy.js";
 import type { BookingInput } from "./contracts.js";
@@ -11,6 +15,23 @@ import {
 
 export type CommandArguments = Readonly<{
   input: BookingInput;
+  runtimeDir: string;
+  debug: boolean;
+}>;
+
+/**
+ * Command-line values as typed, before any configuration file is applied.
+ * Only the option grammar and the runtime location are settled here.
+ */
+export type ScannedArguments = Readonly<{
+  bookingUrl?: string;
+  calendarUrl?: string;
+  className?: string;
+  classDate?: string;
+  classTime?: string;
+  allowedPackages: readonly string[];
+  bookOnly: boolean;
+  dryRun: boolean;
   runtimeDir: string;
   debug: boolean;
 }>;
@@ -31,9 +52,8 @@ function isValidCalendarDate(value: string): boolean {
   );
 }
 
-export function parseCommandArguments(
-  argv: readonly string[],
-  environment: RuntimeEnvironment = {
+function processRuntimeEnvironment(): RuntimeEnvironment {
+  return {
     platform: process.platform,
     ...(process.env.HOME === undefined ? {} : { home: process.env.HOME }),
     ...(process.env.XDG_STATE_HOME === undefined
@@ -42,15 +62,27 @@ export function parseCommandArguments(
     ...(process.env.LOCALAPPDATA === undefined
       ? {}
       : { localAppData: process.env.LOCALAPPDATA })
-  }
+  };
+}
+
+export function parseCommandArguments(
+  argv: readonly string[],
+  environment: RuntimeEnvironment = processRuntimeEnvironment()
 ): CommandArguments | undefined {
+  const scanned = scanCommandArguments(argv, environment);
+  return scanned === undefined ? undefined : buildCommandArguments(scanned);
+}
+
+export function scanCommandArguments(
+  argv: readonly string[],
+  environment: RuntimeEnvironment = processRuntimeEnvironment()
+): ScannedArguments | undefined {
   let bookingUrl: string | undefined;
   let calendarUrl: string | undefined;
   let className: string | undefined;
   let classDate: string | undefined;
   let classTime: string | undefined;
   const allowedPackages: string[] = [];
-  const normalizedPackages = new Set<string>();
   let bookOnly = false;
   let dryRun = false;
   let runtimeDir: string | undefined;
@@ -110,12 +142,7 @@ export function parseCommandArguments(
       if (classTime !== undefined) return undefined;
       classTime = value;
     } else if (option === "--allow-package") {
-      const normalized = normalizePackageNameForComparison(value);
-      if (normalized === "" || normalizedPackages.has(normalized)) {
-        return undefined;
-      }
       allowedPackages.push(value);
-      normalizedPackages.add(normalized);
     } else {
       if (
         runtimeDir !== undefined ||
@@ -127,12 +154,49 @@ export function parseCommandArguments(
     }
   }
 
+  if (!hasDistinctPackageNames(allowedPackages)) return undefined;
+  try {
+    runtimeDir ??= resolveDefaultRuntime(environment);
+  } catch {
+    return undefined;
+  }
+
+  return {
+    ...(bookingUrl === undefined ? {} : { bookingUrl }),
+    ...(calendarUrl === undefined ? {} : { calendarUrl }),
+    ...(className === undefined ? {} : { className }),
+    ...(classDate === undefined ? {} : { classDate }),
+    ...(classTime === undefined ? {} : { classTime }),
+    allowedPackages,
+    bookOnly,
+    dryRun,
+    runtimeDir,
+    debug
+  };
+}
+
+/**
+ * Applies the optional runtime configuration beneath the command-line
+ * values and validates the result. Command-line packages replace the
+ * configured list outright; a configured calendar URL only fills in for
+ * calendar discovery and is not consulted in direct checkout mode.
+ */
+export function buildCommandArguments(
+  scanned: ScannedArguments,
+  config?: RuntimeConfig
+): CommandArguments | undefined {
+  const { bookingUrl, className, classDate, classTime, bookOnly, dryRun } =
+    scanned;
+  const allowedPackages =
+    scanned.allowedPackages.length > 0
+      ? scanned.allowedPackages
+      : (config?.allowed_packages ?? []);
   if (allowedPackages.length === 0) {
     return undefined;
   }
   try {
     const hasDiscoveryOption =
-      calendarUrl !== undefined ||
+      scanned.calendarUrl !== undefined ||
       className !== undefined ||
       classDate !== undefined ||
       classTime !== undefined;
@@ -149,6 +213,7 @@ export function parseCommandArguments(
         dry_run: dryRun
       };
     } else {
+      const calendarUrl = scanned.calendarUrl ?? config?.calendar_url;
       if (
         calendarUrl === undefined ||
         className === undefined ||
@@ -174,9 +239,7 @@ export function parseCommandArguments(
       };
     }
 
-    runtimeDir ??= resolveDefaultRuntime(environment);
-
-    return { input, runtimeDir, debug };
+    return { input, runtimeDir: scanned.runtimeDir, debug: scanned.debug };
   } catch {
     return undefined;
   }

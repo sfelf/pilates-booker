@@ -40,6 +40,20 @@ export function normalizePackageNameForComparison(value: string): string {
     .replace(/\s+/gu, " ");
 }
 
+/**
+ * Whether a caller-supplied preference list is usable: every name keeps
+ * substantive text after normalization and no two names normalize alike.
+ */
+export function hasDistinctPackageNames(names: readonly string[]): boolean {
+  const normalizedNames = new Set<string>();
+  for (const name of names) {
+    const normalized = normalizePackageNameForComparison(name);
+    if (normalized === "" || normalizedNames.has(normalized)) return false;
+    normalizedNames.add(normalized);
+  }
+  return true;
+}
+
 export function decidePackage(
   policy: PackagePolicy,
   options: readonly PackageOption[]
