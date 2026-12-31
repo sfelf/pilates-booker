@@ -652,3 +652,32 @@ describe("runtime configuration precedence", () => {
     ).toMatchObject({ runtimeDir, debug: true });
   });
 });
+
+test("carries configured email settings beside an unchanged booking request", () => {
+  const email = {
+    from: "sender@example.com",
+    to: ["recipient@example.com"] as const,
+    smtp: {
+      host: "smtp.example.com",
+      port: 465,
+      username: "synthetic-user",
+      password: "synthetic-app-password"
+    }
+  };
+  const scanned = scanCommandArguments([
+    "--booking-url",
+    "https://app.arketa.co/iframe/synthetic/calendar/checkout/email",
+    "--allow-package",
+    "Synthetic Pack",
+    "--runtime",
+    "/private/runtime"
+  ])!;
+  const without = buildCommandArguments(scanned);
+
+  expect(without).toBeDefined();
+  expect(without).not.toHaveProperty("email");
+  expect(buildCommandArguments(scanned, { email })).toEqual({
+    ...without,
+    email
+  });
+});

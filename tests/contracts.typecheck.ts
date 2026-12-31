@@ -60,7 +60,12 @@ const policy: PackagePolicy = { allowed_packages: input.allowed_packages };
 const stage: ExecutionStage = "STARTING";
 
 const result: BookingResult = {
-  schema_version: 2,
+  schema_version: 3,
+  run: {
+    started_at: "2026-08-04T16:30:00.000Z",
+    timezone: "America/Los_Angeles",
+    dry_run: false
+  },
   outcome: "TECHNICAL_FAILURE",
   exit_code: 30,
   action_submitted: false,
@@ -73,6 +78,17 @@ const result: BookingResult = {
   details: "Runtime operation failed."
 };
 
+// @ts-expect-error Every public result carries its run details.
+const withoutRun: BookingResult = {
+  schema_version: 3,
+  outcome: "TECHNICAL_FAILURE",
+  exit_code: 30,
+  action_submitted: false,
+  confirmation_verified: false,
+  safety_checks: result.safety_checks,
+  details: "Runtime operation failed."
+};
+
 void direct;
 void discovery;
 void mixed;
@@ -80,3 +96,4 @@ void partial;
 void policy;
 void result;
 void stage;
+void withoutRun;

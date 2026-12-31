@@ -1,4 +1,4 @@
-import { mkdtemp, readdir } from "node:fs/promises";
+import { mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,12 +8,21 @@ import { runCli, type ExecutionContext } from "../src/cli.js";
 import type { CommandArguments } from "../src/command-arguments.js";
 import type {
   BookingResult,
+  WorkflowResult,
   DirectBookingInput,
   ExecutionStage,
   Outcome
 } from "../src/contracts.js";
 import type { DebugEvent, DebugLogger } from "../src/debug-log.js";
+import type { EmailTransport } from "../src/email-transport.js";
+import { composeResultEmail } from "../src/result-email.js";
+import type { EmailSettings } from "../src/runtime-config.js";
 import { APPLICATION_VERSION } from "../src/version.js";
+import {
+  completedResult,
+  syntheticStart,
+  syntheticTimezone
+} from "./fixtures/results.js";
 
 const args: CommandArguments = {
   input: {
@@ -28,8 +37,7 @@ const args: CommandArguments = {
   debug: false
 };
 
-const result: BookingResult = {
-  schema_version: 2,
+const result: WorkflowResult = {
   outcome: "SAFE_STOP",
   exit_code: 20,
   action_submitted: false,
@@ -63,10 +71,9 @@ const incompleteSafetyChecks = {
   cancellation_policy_accepted: false
 } as const;
 
-function resultForOutcome(outcome: Outcome): BookingResult {
+function resultForOutcome(outcome: Outcome): WorkflowResult {
   if (outcome === "BOOKED") {
     return {
-      schema_version: 2,
       outcome,
       exit_code: 0,
       action_submitted: true,
@@ -82,7 +89,6 @@ function resultForOutcome(outcome: Outcome): BookingResult {
   }
   if (outcome === "WAITLISTED") {
     return {
-      schema_version: 2,
       outcome,
       exit_code: 0,
       action_submitted: true,
@@ -98,7 +104,6 @@ function resultForOutcome(outcome: Outcome): BookingResult {
   }
   if (outcome === "ALREADY_BOOKED") {
     return {
-      schema_version: 2,
       outcome,
       exit_code: 0,
       action_submitted: false,
@@ -110,7 +115,6 @@ function resultForOutcome(outcome: Outcome): BookingResult {
   }
   if (outcome === "ALREADY_WAITLISTED") {
     return {
-      schema_version: 2,
       outcome,
       exit_code: 0,
       action_submitted: false,
@@ -122,7 +126,6 @@ function resultForOutcome(outcome: Outcome): BookingResult {
   }
   if (outcome === "DRY_RUN") {
     return {
-      schema_version: 2,
       outcome,
       exit_code: 0,
       action_submitted: false,
@@ -144,7 +147,6 @@ function resultForOutcome(outcome: Outcome): BookingResult {
   if (outcome === "SAFE_STOP") return result;
   if (outcome === "TECHNICAL_FAILURE") {
     return {
-      schema_version: 2,
       outcome,
       exit_code: 30,
       action_submitted: false,
@@ -154,7 +156,6 @@ function resultForOutcome(outcome: Outcome): BookingResult {
     };
   }
   return {
-    schema_version: 2,
     outcome,
     exit_code: 40,
     action_submitted: true,
@@ -220,12 +221,19 @@ const stageOutcomeCases: readonly Readonly<[ResultStage, Outcome, boolean]>[] =
   );
 
 function dependencies(
-  execute: (context: ExecutionContext) => Promise<BookingResult>
+  execute: (context: ExecutionContext) => Promise<WorkflowResult>
 ) {
   const release = vi.fn(async () => ({ released: true as const }));
   const acquireLock = vi.fn(async () => ({ release }));
   const emitResult = vi.fn(async () => undefined);
-  return { execute, acquireLock, emitResult, release };
+  return {
+    execute,
+    acquireLock,
+    emitResult,
+    release,
+    now: () => syntheticStart,
+    localTimezone: () => syntheticTimezone
+  };
 }
 
 it.each(stageOutcomeCases)(
@@ -249,16 +257,26 @@ it.each(stageOutcomeCases)(
     const exit = await runCli(selectedArgs, deps);
     const emitted = JSON.parse(
       (deps.emitResult.mock.calls as unknown as [[string]])[0][0]
-    ) as BookingResult;
+    ) as WorkflowResult;
     if (valid) {
       expect(exit).toBe(candidate.exit_code);
-      expect(emitted).toEqual(candidate);
+      expect(emitted).toEqual(completedResult(candidate, selectedArgs.input));
     } else if (stage === "SUBMITTING" || stage === "CONFIRMED") {
       expect(exit).toBe(40);
-      expect(emitted).toEqual(resultForOutcome("CONFIRMATION_UNCERTAIN"));
+      expect(emitted).toEqual(
+        completedResult(
+          resultForOutcome("CONFIRMATION_UNCERTAIN"),
+          selectedArgs.input
+        )
+      );
     } else {
       expect(exit).toBe(30);
-      expect(emitted).toEqual(resultForOutcome("TECHNICAL_FAILURE"));
+      expect(emitted).toEqual(
+        completedResult(
+          resultForOutcome("TECHNICAL_FAILURE"),
+          selectedArgs.input
+        )
+      );
     }
   }
 );
@@ -275,7 +293,9 @@ it("executes identical invocations independently instead of replaying local stat
   expect(await runCli(args, second)).toBe(20);
   expect(execute).toHaveBeenCalledTimes(2);
   expect(first.acquireLock).toHaveBeenCalledWith("/private/runtime/run.lock");
-  expect(first.emitResult).toHaveBeenCalledWith(`${JSON.stringify(result)}\n`);
+  expect(first.emitResult).toHaveBeenCalledWith(
+    `${JSON.stringify(completedResult(result, args.input))}\n`
+  );
   expect(first.release).toHaveBeenCalledOnce();
 });
 
@@ -297,7 +317,9 @@ it("binds one validated checkout only after the validated stage", async () => {
   });
 
   expect(await runCli(args, deps)).toBe(20);
-  expect(deps.emitResult).toHaveBeenCalledWith(`${JSON.stringify(result)}\n`);
+  expect(deps.emitResult).toHaveBeenCalledWith(
+    `${JSON.stringify(completedResult(result, args.input))}\n`
+  );
 });
 
 it("creates no journal, result, or UUID artifacts for an invocation", async () => {
@@ -344,7 +366,7 @@ it.each([
       readonly [string]
     ];
     expect(JSON.parse(emitted[0][0])).toMatchObject({
-      schema_version: 2,
+      schema_version: 3,
       outcome,
       exit_code: exitCode,
       action_submitted: actionSubmitted,
@@ -405,8 +427,7 @@ it("emits a technical failure when lock acquisition fails", async () => {
 });
 
 it("does not replace complete stdout when final lock release fails", async () => {
-  const booked: BookingResult = {
-    schema_version: 2,
+  const booked: WorkflowResult = {
     outcome: "BOOKED",
     exit_code: 0,
     action_submitted: true,
@@ -682,3 +703,433 @@ it("classifies a submission-stage logging failure as uncertain without retrying"
     action_submitted: true
   });
 });
+
+const discoveryArgs: CommandArguments = {
+  ...args,
+  input: {
+    entry_mode: "calendar",
+    calendar_url: "https://app.arketa.co/iframe/synthetic/calendar",
+    class_name: "Synthetic Class",
+    class_date: "2030-01-16",
+    class_time: "10:30",
+    allowed_packages: ["Synthetic Pack"],
+    permitted_actions: ["book", "waitlist"],
+    dry_run: false
+  }
+};
+
+function emittedResult(emitResult: unknown): BookingResult {
+  return JSON.parse(
+    (emitResult as { mock: { calls: [[string]] } }).mock.calls[0][0]
+  ) as BookingResult;
+}
+
+it.each([
+  ["direct live", args, false],
+  ["direct dry", args, true],
+  ["discovery live", discoveryArgs, false],
+  ["discovery dry", discoveryArgs, true]
+] as const)(
+  "records the %s run on results produced before, during, and after the workflow",
+  async (_name, base, dryRun) => {
+    const selectedArgs: CommandArguments = {
+      ...base,
+      input: { ...base.input, dry_run: dryRun }
+    };
+    const failure = completedResult(
+      resultForOutcome("TECHNICAL_FAILURE"),
+      selectedArgs.input
+    );
+
+    const completed = dependencies(async (context) => {
+      await context.advance("VALIDATED");
+      return result;
+    });
+    expect(await runCli(selectedArgs, completed)).toBe(20);
+    expect(emittedResult(completed.emitResult)).toEqual(
+      completedResult(result, selectedArgs.input)
+    );
+
+    const contended = dependencies(async () => result);
+    expect(
+      await runCli(selectedArgs, {
+        ...contended,
+        acquireLock: async () => {
+          throw new Error("lock failed");
+        }
+      })
+    ).toBe(30);
+    expect(emittedResult(contended.emitResult)).toEqual(failure);
+
+    const unlogged = dependencies(async () => result);
+    expect(
+      await runCli(
+        { ...selectedArgs, debug: true },
+        {
+          ...unlogged,
+          createLogger: async () => {
+            throw new Error("log initialization failed");
+          }
+        }
+      )
+    ).toBe(30);
+    expect(emittedResult(unlogged.emitResult)).toEqual(failure);
+  }
+);
+
+it("keeps the requested class when a discovery confirmation is uncertain", async () => {
+  const deps = dependencies(async (context) => {
+    await context.advance("VALIDATED");
+    await context.advance("READY_TO_SUBMIT");
+    await context.advance("SUBMITTING");
+    throw new Error("synthetic failure");
+  });
+  expect(await runCli(discoveryArgs, deps)).toBe(40);
+  const emitted = emittedResult(deps.emitResult);
+  expect(emitted.observed_class).toBeUndefined();
+  expect(emitted.requested_class).toEqual({
+    name: "Synthetic Class",
+    date: "2030-01-16",
+    start_time: "10:30"
+  });
+});
+
+it("records when the command began, not when it finished", async () => {
+  let clock = syntheticStart.getTime();
+  const deps = dependencies(async (context) => {
+    await context.advance("VALIDATED");
+    clock += 60_000;
+    return result;
+  });
+  expect(await runCli(args, { ...deps, now: () => new Date(clock) })).toBe(20);
+  expect(emittedResult(deps.emitResult).run.started_at).toBe(
+    "2026-08-04T16:30:00.000Z"
+  );
+});
+
+it("records the timezone of the computer by default", async () => {
+  const deps = dependencies(async (context) => {
+    await context.advance("VALIDATED");
+    return result;
+  });
+  const { execute, acquireLock, emitResult } = deps;
+  expect(await runCli(args, { execute, acquireLock, emitResult })).toBe(20);
+  expect(emittedResult(emitResult).run.timezone).toBe(
+    new Intl.DateTimeFormat().resolvedOptions().timeZone
+  );
+});
+
+const emailSettings: EmailSettings = {
+  from: { name: "Synthetic Sender", address: "sender@example.com" },
+  to: ["recipient@example.com"],
+  smtp: {
+    host: "smtp.example.com",
+    port: 465,
+    username: "synthetic-user",
+    password: "synthetic-app-password"
+  }
+};
+const emailArgs: CommandArguments = { ...args, email: emailSettings };
+
+function emailDependencies(outcome: Outcome = "SAFE_STOP") {
+  const stage = executionStages.find((candidate) =>
+    validOutcomesByStage[candidate].includes(outcome)
+  )!;
+  const deps = dependencies(async (context) => {
+    for (const next of transitionsToStage[stage]) await context.advance(next);
+    return resultForOutcome(outcome);
+  });
+  return {
+    ...deps,
+    sendEmail: vi.fn<EmailTransport>(async () => undefined),
+    reportDiagnostic: vi.fn()
+  };
+}
+
+it.each(outcomes.filter((outcome) => outcome !== "DRY_RUN"))(
+  "emails a live %s result once",
+  async (outcome) => {
+    const deps = emailDependencies(outcome);
+    const expected = resultForOutcome(outcome);
+    expect(await runCli(emailArgs, deps)).toBe(expected.exit_code);
+    expect(deps.sendEmail).toHaveBeenCalledOnce();
+    expect(deps.sendEmail).toHaveBeenCalledWith(
+      emailSettings,
+      composeResultEmail(completedResult(expected, args.input), true)
+    );
+    expect(deps.reportDiagnostic).not.toHaveBeenCalled();
+  }
+);
+
+it("sends the email after the result is written and the lock is released", async () => {
+  const calls: string[] = [];
+  const deps = emailDependencies();
+  await runCli(emailArgs, {
+    ...deps,
+    emitResult: async () => {
+      calls.push("result");
+    },
+    acquireLock: async () => ({
+      release: async () => {
+        calls.push("release");
+        return { released: true as const };
+      }
+    }),
+    sendEmail: async () => {
+      calls.push("email");
+    }
+  });
+  expect(calls).toEqual(["result", "release", "email"]);
+});
+
+it("sends no email without email settings", async () => {
+  const deps = emailDependencies();
+  expect(await runCli(args, deps)).toBe(20);
+  expect(deps.sendEmail).not.toHaveBeenCalled();
+});
+
+it("emails a run that could not acquire the lock", async () => {
+  const deps = emailDependencies();
+  expect(
+    await runCli(emailArgs, {
+      ...deps,
+      acquireLock: async () => {
+        throw new Error("lock failed");
+      }
+    })
+  ).toBe(30);
+  expect(deps.sendEmail).toHaveBeenCalledOnce();
+  expect(deps.sendEmail.mock.calls[0]?.[1].subject).toBe("TECHNICAL_FAILURE");
+});
+
+it.each([
+  ["omitted", undefined, "DRY_RUN", true, 1],
+  ["omitted", undefined, "SAFE_STOP", true, 1],
+  ["true", true, "DRY_RUN", true, 1],
+  ["true", true, "TECHNICAL_FAILURE", true, 1],
+  ["false", false, "DRY_RUN", true, 0],
+  ["false", false, "SAFE_STOP", true, 0],
+  ["false", false, "TECHNICAL_FAILURE", true, 0],
+  ["false", false, "SAFE_STOP", false, 1],
+  ["false", false, "BOOKED", false, 1]
+] as const)(
+  "with dry_runs %s (%s), a %s result with dry run %s sends %i emails",
+  async (_name, setting, outcome, dryRun, sent) => {
+    const deps = emailDependencies(outcome);
+    await runCli(
+      {
+        ...emailArgs,
+        input: { ...args.input, dry_run: dryRun },
+        email: {
+          ...emailSettings,
+          ...(setting === undefined ? {} : { dry_runs: setting })
+        }
+      },
+      deps
+    );
+    expect(emittedResult(deps.emitResult).outcome).toBe(outcome);
+    expect(deps.sendEmail).toHaveBeenCalledTimes(sent);
+  }
+);
+
+it.each(outcomes)("with successes on, emails a %s result", async (outcome) => {
+  const deps = emailDependencies(outcome);
+  await runCli(
+    {
+      ...emailArgs,
+      input: { ...args.input, dry_run: outcome === "DRY_RUN" },
+      email: { ...emailSettings, successes: true }
+    },
+    deps
+  );
+  expect(emittedResult(deps.emitResult).outcome).toBe(outcome);
+  expect(deps.sendEmail).toHaveBeenCalledOnce();
+});
+
+it.each(outcomes)(
+  "with successes off, emails a %s result only when the command fails",
+  async (outcome) => {
+    const deps = emailDependencies(outcome);
+    const exitCode = await runCli(
+      {
+        ...emailArgs,
+        input: { ...args.input, dry_run: outcome === "DRY_RUN" },
+        email: { ...emailSettings, successes: false }
+      },
+      deps
+    );
+    expect(exitCode).toBe(resultForOutcome(outcome).exit_code);
+    expect(emittedResult(deps.emitResult).outcome).toBe(outcome);
+    expect(deps.sendEmail).toHaveBeenCalledTimes(exitCode === 0 ? 0 : 1);
+  }
+);
+
+it.each([
+  [{ successes: true }, "BOOKED", false, 1],
+  [{ successes: true, dry_runs: false }, "BOOKED", false, 1],
+  [{ successes: false }, "SAFE_STOP", true, 1],
+  [{ successes: false, dry_runs: true }, "SAFE_STOP", true, 1],
+  [{ successes: false, dry_runs: false }, "SAFE_STOP", true, 0],
+  [{ successes: false, dry_runs: false }, "SAFE_STOP", false, 1],
+  [{ successes: true, dry_runs: false }, "DRY_RUN", true, 0]
+] as const)(
+  "with %o, a %s result with dry run %s sends %i emails",
+  async (switches, outcome, dryRun, sent) => {
+    const deps = emailDependencies(outcome);
+    await runCli(
+      {
+        ...emailArgs,
+        input: { ...args.input, dry_run: dryRun },
+        email: { ...emailSettings, ...switches }
+      },
+      deps
+    );
+    expect(emittedResult(deps.emitResult).outcome).toBe(outcome);
+    expect(deps.sendEmail).toHaveBeenCalledTimes(sent);
+  }
+);
+
+it("with successes off, still emails a booking whose result could not be written", async () => {
+  const deps = emailDependencies("BOOKED");
+  expect(
+    await runCli(
+      { ...emailArgs, email: { ...emailSettings, successes: false } },
+      {
+        ...deps,
+        emitResult: async () => {
+          throw new Error("stdout failed");
+        }
+      }
+    )
+  ).toBe(30);
+  expect(deps.sendEmail).toHaveBeenCalledOnce();
+  expect(deps.sendEmail.mock.calls[0]?.[1].text).toContain(
+    "Note: The result could not be written to standard output."
+  );
+});
+
+it("still emails a booking whose result could not be written", async () => {
+  const deps = emailDependencies("BOOKED");
+  expect(
+    await runCli(emailArgs, {
+      ...deps,
+      emitResult: async () => {
+        throw new Error("stdout failed");
+      }
+    })
+  ).toBe(30);
+  expect(deps.release).toHaveBeenCalledOnce();
+  expect(deps.reportDiagnostic.mock.calls).toEqual([
+    ["Booking command failed."]
+  ]);
+  expect(deps.sendEmail).toHaveBeenCalledOnce();
+  expect(deps.sendEmail).toHaveBeenCalledWith(
+    emailSettings,
+    composeResultEmail(
+      completedResult(resultForOutcome("BOOKED"), args.input),
+      false
+    )
+  );
+});
+
+it("keeps dry-run email off when the result could not be written", async () => {
+  const deps = emailDependencies("DRY_RUN");
+  expect(
+    await runCli(
+      {
+        ...emailArgs,
+        input: { ...args.input, dry_run: true },
+        email: { ...emailSettings, dry_runs: false }
+      },
+      {
+        ...deps,
+        emitResult: async () => {
+          throw new Error("stdout failed");
+        }
+      }
+    )
+  ).toBe(30);
+  expect(deps.sendEmail).not.toHaveBeenCalled();
+});
+
+it("sends no email when the result fails validation", async () => {
+  const deps = emailDependencies();
+  expect(await runCli(emailArgs, { ...deps, localTimezone: () => "" })).toBe(
+    30
+  );
+  expect(deps.emitResult).not.toHaveBeenCalled();
+  expect(deps.sendEmail).not.toHaveBeenCalled();
+  expect(deps.reportDiagnostic).toHaveBeenCalledWith("Booking command failed.");
+});
+
+it.each([
+  ["rejects", "BOOKED", 0],
+  ["throws", "BOOKED", 0],
+  ["rejects", "CONFIRMATION_UNCERTAIN", 40],
+  ["throws", "SAFE_STOP", 20]
+] as const)(
+  "reports only a fixed message when the email transport %s after %s",
+  async (failure, outcome, exitCode) => {
+    const deps = emailDependencies(outcome);
+    const privateFailure = new Error(
+      "535 synthetic server response for recipient@example.com"
+    );
+    deps.sendEmail.mockImplementation(() => {
+      if (failure === "throws") throw privateFailure;
+      return Promise.reject(privateFailure);
+    });
+    expect(await runCli(emailArgs, deps)).toBe(exitCode);
+    expect(deps.sendEmail).toHaveBeenCalledOnce();
+    expect(emittedResult(deps.emitResult).outcome).toBe(outcome);
+    expect(deps.reportDiagnostic.mock.calls).toEqual([
+      ["Result email could not be confirmed as sent."]
+    ]);
+  }
+);
+
+it("keeps the exit code when the email diagnostic cannot be reported", async () => {
+  const deps = emailDependencies();
+  deps.sendEmail.mockRejectedValue(new Error("send failed"));
+  deps.reportDiagnostic.mockImplementation(() => {
+    throw new Error("stderr failed");
+  });
+  expect(await runCli(emailArgs, deps)).toBe(20);
+});
+
+it.each<[string, EmailTransport]>([
+  ["succeeds", async () => undefined],
+  [
+    "fails",
+    async () => {
+      throw new Error("535 synthetic server response");
+    }
+  ]
+])(
+  "keeps email details out of the debug log when sending %s",
+  async (_name, sendEmail) => {
+    const runtimeDir = await mkdtemp(join(tmpdir(), "pilates-email-log-"));
+    const { emitResult, execute, reportDiagnostic } = emailDependencies();
+    expect(
+      await runCli(
+        { ...emailArgs, runtimeDir, debug: true },
+        { emitResult, execute, reportDiagnostic, sendEmail }
+      )
+    ).toBe(20);
+    const log = await readFile(join(runtimeDir, "pilates-booker.log"), "utf8");
+    expect(log).toContain("response.emitted");
+    const written = [
+      log,
+      ...(emitResult.mock.calls as unknown as string[][]).flat(),
+      ...reportDiagnostic.mock.calls.flat()
+    ].join("\n");
+    for (const detail of [
+      "example.com",
+      "Synthetic Sender",
+      "synthetic-user",
+      "synthetic-app-password",
+      "535"
+    ]) {
+      expect(written).not.toContain(detail);
+    }
+  }
+);

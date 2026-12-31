@@ -4,7 +4,8 @@ import type { CommandArguments } from "./command-arguments.js";
 import {
   RESULT_DETAILS,
   type BookingResult,
-  type ExecutionStage
+  type ExecutionStage,
+  type WorkflowResult
 } from "./contracts.js";
 import {
   createDebugLogger,
@@ -14,7 +15,9 @@ import {
   type DebugMetadata
 } from "./debug-log.js";
 import { projectDebugException } from "./debug-exception.js";
+import { sendEmail, type EmailTransport } from "./email-transport.js";
 import { acquireProfileLock, type ProfileLock } from "./lock.js";
+import { composeResultEmail } from "./result-email.js";
 import { validateResultForInput } from "./result-validator.js";
 import { writeResultToStdout, type ResultEmitter } from "./result-output.js";
 import { resolveRuntimePaths, type RuntimePathsV2 } from "./runtime-paths.js";
@@ -29,13 +32,19 @@ export type ExecutionContext = Readonly<{
   resolveCheckout(url: string): void;
 }>;
 
-export type CliExecutor = (context: ExecutionContext) => Promise<BookingResult>;
+export type CliExecutor = (
+  context: ExecutionContext
+) => Promise<WorkflowResult>;
 
 export const CLI_FAILURE_DIAGNOSTIC = "Booking command failed." as const;
 export const CONFIGURATION_FAILURE_DIAGNOSTIC =
   "Configuration file is invalid." as const;
+export const EMAIL_FAILURE_DIAGNOSTIC =
+  "Result email could not be confirmed as sent." as const;
 export type CliDiagnostic =
-  typeof CLI_FAILURE_DIAGNOSTIC | typeof CONFIGURATION_FAILURE_DIAGNOSTIC;
+  | typeof CLI_FAILURE_DIAGNOSTIC
+  | typeof CONFIGURATION_FAILURE_DIAGNOSTIC
+  | typeof EMAIL_FAILURE_DIAGNOSTIC;
 
 export type CliDependencies = Readonly<{
   execute?: CliExecutor;
@@ -47,6 +56,9 @@ export type CliDependencies = Readonly<{
     metadata: DebugMetadata
   ): Promise<DebugLogger>;
   reportDiagnostic?(diagnostic: CliDiagnostic): void;
+  sendEmail?: EmailTransport;
+  now?(): Date;
+  localTimezone?(): string;
 }>;
 
 const incompleteSafetyChecks = {
@@ -77,10 +89,9 @@ function reportCliFailure(dependencies: CliDependencies): 30 {
   return 30;
 }
 
-function failureResult(stage: ExecutionStage): BookingResult {
+function failureResult(stage: ExecutionStage): WorkflowResult {
   return stage === "SUBMITTING" || stage === "CONFIRMED"
     ? {
-        schema_version: 2,
         outcome: "CONFIRMATION_UNCERTAIN",
         exit_code: 40,
         action_submitted: true,
@@ -89,7 +100,6 @@ function failureResult(stage: ExecutionStage): BookingResult {
         details: RESULT_DETAILS.CONFIRMATION_UNCERTAIN
       }
     : {
-        schema_version: 2,
         outcome: "TECHNICAL_FAILURE",
         exit_code: 30,
         action_submitted: false,
@@ -99,10 +109,55 @@ function failureResult(stage: ExecutionStage): BookingResult {
       };
 }
 
+type ResultCompleter = (result: WorkflowResult) => BookingResult;
+
+function resolveLocalTimezone(): string {
+  try {
+    const { timeZone } = new Intl.DateTimeFormat().resolvedOptions();
+    // An unrecognized system timezone can be reported under a name that
+    // cannot be used to format a time, so confirm it before relying on it.
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return timeZone;
+  } catch {
+    return "UTC";
+  }
+}
+
+/**
+ * Captures the run once, so every result of an invocation, including those
+ * produced before the workflow starts, carries the same run details.
+ */
+function createResultCompleter(
+  args: CommandArguments,
+  dependencies: CliDependencies
+): ResultCompleter {
+  const { input } = args;
+  const run = {
+    started_at: (dependencies.now?.() ?? new Date()).toISOString(),
+    timezone: (dependencies.localTimezone ?? resolveLocalTimezone)(),
+    dry_run: input.dry_run
+  };
+  return (result) => ({
+    schema_version: 3,
+    run,
+    ...(input.entry_mode === "calendar"
+      ? {
+          requested_class: {
+            name: input.class_name,
+            date: input.class_date,
+            start_time: input.class_time
+          }
+        }
+      : {}),
+    ...result
+  });
+}
+
 export async function runCli(
   args: CommandArguments,
   dependencies: CliDependencies = {}
 ): Promise<number> {
+  const complete = createResultCompleter(args, dependencies);
   let paths;
   try {
     paths = resolveRuntimePaths(args.runtimeDir);
@@ -117,6 +172,7 @@ export async function runCli(
   } catch {
     return emitFreshResult(
       failureResult("STARTING"),
+      complete,
       args,
       dependencies,
       NOOP_DEBUG_LOGGER,
@@ -163,6 +219,7 @@ export async function runCli(
       }
       return emitFreshResult(
         failureResult("STARTING"),
+        complete,
         args,
         dependencies,
         NOOP_DEBUG_LOGGER,
@@ -204,11 +261,15 @@ export async function runCli(
     ((selectedContext) =>
       executeBookingWorkflow(selectedContext, dependencies.bookingBrowser));
 
-  let result: BookingResult;
+  let result: WorkflowResult;
   try {
     result = await execute(context);
     if (
-      !validateResultForInput(result, args.input, resolvedCheckoutUrl) ||
+      !validateResultForInput(
+        complete(result),
+        args.input,
+        resolvedCheckoutUrl
+      ) ||
       !resultMatchesStage(result, stage)
     )
       throw new Error("invalid result");
@@ -226,6 +287,7 @@ export async function runCli(
 
   return emitFreshResult(
     result,
+    complete,
     args,
     dependencies,
     logger,
@@ -236,7 +298,8 @@ export async function runCli(
 }
 
 async function emitFreshResult(
-  result: BookingResult,
+  result: WorkflowResult,
+  complete: ResultCompleter,
   args: CommandArguments,
   dependencies: CliDependencies,
   logger: DebugLogger = NOOP_DEBUG_LOGGER,
@@ -244,17 +307,17 @@ async function emitFreshResult(
   lock?: ProfileLock,
   resolvedCheckoutUrl?: string
 ): Promise<number> {
+  let selected = complete(result);
   if (
-    !validateResultForInput(result, args.input, resolvedCheckoutUrl) ||
+    !validateResultForInput(selected, args.input, resolvedCheckoutUrl) ||
     !resultMatchesStage(result, stage)
   ) {
     return reportCliFailure(dependencies);
   }
-  let selected = result;
   try {
     await appendEvent(logger, "response.pending", stage);
   } catch {
-    selected = failureResult(stage);
+    selected = complete(failureResult(stage));
     if (
       !validateResultForInput(selected, args.input, resolvedCheckoutUrl) ||
       !resultMatchesStage(selected, stage)
@@ -276,7 +339,9 @@ async function emitFreshResult(
     } catch {
       // Preserve the exact stale lock for manual recovery.
     }
-    return reportCliFailure(dependencies);
+    const exitCode = reportCliFailure(dependencies);
+    await sendResultEmail(selected, false, args, dependencies);
+    return exitCode;
   }
   try {
     await logger.append({
@@ -293,7 +358,38 @@ async function emitFreshResult(
   } catch {
     // Output is already complete; leave the exact stale lock for manual recovery.
   }
+  await sendResultEmail(selected, true, args, dependencies);
   return selected.exit_code;
+}
+
+/**
+ * Runs last, after the output attempt and the lock release, and never throws:
+ * no email outcome may change the result or the exit code. Delivery is not
+ * logged because the debug log is written only while the lock is held.
+ */
+async function sendResultEmail(
+  result: BookingResult,
+  resultWritten: boolean,
+  { email, input }: CommandArguments,
+  dependencies: CliDependencies
+): Promise<void> {
+  if (email === undefined) return;
+  if (input.dry_run && email.dry_runs === false) return;
+  // An unwritten result makes the command itself fail, whatever its outcome.
+  const succeeded = resultWritten && result.exit_code === 0;
+  if (succeeded && email.successes === false) return;
+  try {
+    await (dependencies.sendEmail ?? sendEmail)(
+      email,
+      composeResultEmail(result, resultWritten)
+    );
+  } catch {
+    try {
+      dependencies.reportDiagnostic?.(EMAIL_FAILURE_DIAGNOSTIC);
+    } catch {
+      // A diagnostic transport failure cannot expose the underlying error.
+    }
+  }
 }
 
 function appendEvent(
@@ -316,7 +412,7 @@ function submissionStarted(stage: ExecutionStage): boolean {
 }
 
 function resultMatchesStage(
-  result: BookingResult,
+  result: WorkflowResult,
   stage: ExecutionStage
 ): boolean {
   if (stage === "STARTING" || stage === "READY_TO_SUBMIT") {
@@ -344,7 +440,7 @@ function resultMatchesStage(
   return false;
 }
 
-function resultData(result: BookingResult): DebugData {
+function resultData(result: WorkflowResult): DebugData {
   return {
     ...(result.observed_class === undefined
       ? {}

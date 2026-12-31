@@ -27,7 +27,12 @@ const calendarPageUrl =
 
 function resultWithCalendarUrl(googleCalendarUrl: string) {
   return {
-    schema_version: 2,
+    schema_version: 3,
+    run: {
+      started_at: "2026-08-04T16:30:00.000Z",
+      timezone: "America/Los_Angeles",
+      dry_run: false
+    },
     outcome: "ALREADY_BOOKED",
     exit_code: 0,
     action_submitted: false,

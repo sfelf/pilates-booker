@@ -1,7 +1,21 @@
 import { expect, it } from "vitest";
 
-import { validateResultForInput } from "../src/result-validator.js";
-import type { BookingInput, BookingResult } from "../src/contracts.js";
+import { validateResultForInput as validateCompleteResult } from "../src/result-validator.js";
+import type { BookingInput, WorkflowResult } from "../src/contracts.js";
+import { completedResult } from "./fixtures/results.js";
+
+/** Validates an outcome with run details that match the input. */
+function validateResultForInput(
+  result: unknown,
+  selectedInput: BookingInput,
+  resolvedCheckoutUrl?: string
+): boolean {
+  return validateCompleteResult(
+    completedResult(result as WorkflowResult, selectedInput),
+    selectedInput,
+    resolvedCheckoutUrl
+  );
+}
 
 const input: BookingInput = {
   entry_mode: "checkout",
@@ -26,8 +40,7 @@ const discoveryInput: BookingInput = {
 const resolvedDiscoveryCheckout =
   "https://app.arketa.co/iframe/synthetic/calendar/checkout/discovery";
 
-const booked: BookingResult = {
-  schema_version: 2,
+const booked: WorkflowResult = {
   outcome: "BOOKED",
   exit_code: 0,
   action_submitted: true,
@@ -50,14 +63,26 @@ const booked: BookingResult = {
   details: "Booking confirmed."
 };
 
+const technicalFailure: WorkflowResult = {
+  outcome: "TECHNICAL_FAILURE",
+  exit_code: 30,
+  action_submitted: false,
+  confirmation_verified: false,
+  safety_checks: {
+    approved_package_verified: false,
+    no_charge: false,
+    cancellation_policy_accepted: false
+  },
+  details: "Runtime operation failed."
+};
+
 const runtimeDetailCases: readonly Readonly<
-  [string, BookingResult, BookingInput]
+  [string, WorkflowResult, BookingInput]
 >[] = [
   ["booked", booked, input],
   [
     "waitlisted",
     {
-      schema_version: 2,
       outcome: "WAITLISTED",
       exit_code: 0,
       action_submitted: true,
@@ -73,7 +98,6 @@ const runtimeDetailCases: readonly Readonly<
   [
     "already booked",
     {
-      schema_version: 2,
       outcome: "ALREADY_BOOKED",
       exit_code: 0,
       action_submitted: false,
@@ -91,7 +115,6 @@ const runtimeDetailCases: readonly Readonly<
   [
     "already waitlisted",
     {
-      schema_version: 2,
       outcome: "ALREADY_WAITLISTED",
       exit_code: 0,
       action_submitted: false,
@@ -109,7 +132,6 @@ const runtimeDetailCases: readonly Readonly<
   [
     "dry run",
     {
-      schema_version: 2,
       outcome: "DRY_RUN",
       exit_code: 0,
       action_submitted: false,
@@ -130,7 +152,6 @@ const runtimeDetailCases: readonly Readonly<
   [
     "safe stop",
     {
-      schema_version: 2,
       outcome: "SAFE_STOP",
       exit_code: 20,
       action_submitted: false,
@@ -147,7 +168,6 @@ const runtimeDetailCases: readonly Readonly<
   [
     "technical failure",
     {
-      schema_version: 2,
       outcome: "TECHNICAL_FAILURE",
       exit_code: 30,
       action_submitted: false,
@@ -164,7 +184,6 @@ const runtimeDetailCases: readonly Readonly<
   [
     "confirmation uncertain",
     {
-      schema_version: 2,
       outcome: "CONFIRMATION_UNCERTAIN",
       exit_code: 40,
       action_submitted: true,
@@ -176,7 +195,7 @@ const runtimeDetailCases: readonly Readonly<
   ]
 ];
 
-it("binds schema-v2 results to input mode, action, package, and checkout", () => {
+it("binds results to input mode, action, package, and checkout", () => {
   expect(validateResultForInput(booked, input)).toBe(true);
   expect(validateResultForInput(booked, { ...input, dry_run: true })).toBe(
     false
@@ -204,7 +223,6 @@ it.each([
   [
     "already booked",
     {
-      schema_version: 2,
       outcome: "ALREADY_BOOKED",
       exit_code: 0,
       action_submitted: false,
@@ -216,7 +234,7 @@ it.each([
         cancellation_policy_accepted: false
       },
       details: "Existing booking confirmed."
-    } satisfies BookingResult
+    } satisfies WorkflowResult
   ]
 ] as const)(
   "binds discovery %s Google Calendar evidence to the resolved checkout",
@@ -258,7 +276,6 @@ it.each([
   [
     "already booked",
     {
-      schema_version: 2,
       outcome: "ALREADY_BOOKED",
       exit_code: 0,
       action_submitted: false,
@@ -270,13 +287,12 @@ it.each([
         cancellation_policy_accepted: false
       },
       details: "Existing booking confirmed."
-    } satisfies BookingResult,
+    } satisfies WorkflowResult,
     discoveryInput
   ],
   [
     "existing-booked dry run",
     {
-      schema_version: 2,
       outcome: "DRY_RUN",
       exit_code: 0,
       action_submitted: false,
@@ -289,7 +305,7 @@ it.each([
         cancellation_policy_accepted: false
       },
       details: "Dry run completed."
-    } satisfies BookingResult,
+    } satisfies WorkflowResult,
     { ...discoveryInput, dry_run: true }
   ]
 ] as const)(
@@ -303,8 +319,7 @@ it.each([
 );
 
 it("accepts discovery outcomes incapable of Google Calendar metadata before checkout resolution", () => {
-  const safeStop: BookingResult = {
-    schema_version: 2,
+  const safeStop: WorkflowResult = {
     outcome: "SAFE_STOP",
     exit_code: 20,
     action_submitted: false,
@@ -316,8 +331,7 @@ it("accepts discovery outcomes incapable of Google Calendar metadata before chec
     },
     details: "Booking stopped safely."
   };
-  const technicalFailure: BookingResult = {
-    schema_version: 2,
+  const technicalFailure: WorkflowResult = {
     outcome: "TECHNICAL_FAILURE",
     exit_code: 30,
     action_submitted: false,
@@ -329,8 +343,7 @@ it("accepts discovery outcomes incapable of Google Calendar metadata before chec
     },
     details: "Runtime operation failed."
   };
-  const waitlisted: BookingResult = {
-    schema_version: 2,
+  const waitlisted: WorkflowResult = {
     outcome: "WAITLISTED",
     exit_code: 0,
     action_submitted: true,
@@ -349,7 +362,6 @@ it("accepts discovery outcomes incapable of Google Calendar metadata before chec
 
 it("rejects unbound discovery safe stops with class or package evidence", () => {
   const safeStop = {
-    schema_version: 2,
     outcome: "SAFE_STOP",
     exit_code: 20,
     action_submitted: false,
@@ -421,8 +433,7 @@ it.each(runtimeDetailCases)(
 );
 
 it("rejects a waitlist result when input permits booking only", () => {
-  const waitlisted: BookingResult = {
-    schema_version: 2,
+  const waitlisted: WorkflowResult = {
     outcome: "WAITLISTED",
     exit_code: 0,
     action_submitted: true,
@@ -439,4 +450,43 @@ it("rejects a waitlist result when input permits booking only", () => {
       permitted_actions: ["book"]
     })
   ).toBe(false);
+});
+
+it.each([
+  ["direct", input],
+  ["discovery", discoveryInput]
+] as const)(
+  "binds the run mode of a %s result to the input",
+  (_name, bound) => {
+    const complete = completedResult(technicalFailure, bound);
+    expect(validateCompleteResult(complete, bound)).toBe(true);
+    expect(validateCompleteResult(complete, { ...bound, dry_run: true })).toBe(
+      false
+    );
+  }
+);
+
+it.each([
+  ["name", { name: "Different Class" }],
+  ["date", { date: "2030-01-17" }],
+  ["start time", { start_time: "10:31" }]
+])("rejects a requested class with a different %s", (_name, change) => {
+  const complete = completedResult(technicalFailure, discoveryInput);
+  expect(
+    validateCompleteResult(
+      {
+        ...complete,
+        requested_class: { ...complete.requested_class, ...change }
+      },
+      discoveryInput
+    )
+  ).toBe(false);
+});
+
+it("requires a requested class in discovery mode and rejects one in direct mode", () => {
+  const direct = completedResult(technicalFailure, input);
+  const discovery = completedResult(technicalFailure, discoveryInput);
+  expect(validateCompleteResult(direct, input)).toBe(true);
+  expect(validateCompleteResult(direct, discoveryInput)).toBe(false);
+  expect(validateCompleteResult(discovery, input)).toBe(false);
 });

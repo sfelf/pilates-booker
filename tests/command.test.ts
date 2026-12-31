@@ -181,7 +181,6 @@ it("passes the validated public arguments to one workflow invocation", async () 
     async (context: { advance(stage: "VALIDATED"): Promise<void> }) => {
       await context.advance("VALIDATED");
       return {
-        schema_version: 2 as const,
         outcome: "SAFE_STOP" as const,
         exit_code: 20 as const,
         action_submitted: false as const,
@@ -234,7 +233,6 @@ it("passes a validated calendar discovery request to one workflow invocation", a
     async (context: { advance(stage: "VALIDATED"): Promise<void> }) => {
       await context.advance("VALIDATED");
       return {
-        schema_version: 2 as const,
         outcome: "SAFE_STOP" as const,
         exit_code: 20 as const,
         action_submitted: false as const,
@@ -372,7 +370,6 @@ const configuredCalendarUrl =
   "https://app.arketa.co/iframe/configured/calendar";
 
 const safeStop = {
-  schema_version: 2 as const,
   outcome: "SAFE_STOP" as const,
   exit_code: 20 as const,
   action_submitted: false as const,
@@ -620,4 +617,69 @@ it("discloses neither the configuration path nor a rejected value", async () => 
   const written = stderr.mock.calls.flat().join("\n");
   expect(written).not.toContain(rejectedValue);
   expect(written).not.toContain(isolatedHome);
+});
+
+const configuredEmail = {
+  from: "sender@example.com",
+  to: ["recipient@example.com"] as const,
+  smtp: {
+    host: "smtp.example.com",
+    port: 465,
+    username: "synthetic-user",
+    password: "synthetic-app-password"
+  }
+};
+
+it("emails the result with settings from the configuration file", async () => {
+  await writeFile(
+    join(isolatedHome, "config.json"),
+    JSON.stringify({ email: configuredEmail })
+  );
+  const { execute, emitResult, acquireLock } = stoppingWorkflow();
+  const sendEmail = vi.fn(async () => undefined);
+
+  expect(
+    await runCommand([...validArguments, "--runtime", isolatedHome], {
+      execute,
+      emitResult,
+      acquireLock,
+      sendEmail
+    })
+  ).toBe(20);
+
+  expect(sendEmail).toHaveBeenCalledOnce();
+  expect(sendEmail).toHaveBeenCalledWith(
+    configuredEmail,
+    expect.objectContaining({ subject: "SAFE_STOP" })
+  );
+});
+
+it.each([
+  ["the version", ["--version"], { email: configuredEmail }, 0],
+  ["invalid arguments", ["--help"], { email: configuredEmail }, 30],
+  [
+    "an invalid email section",
+    [...validArguments],
+    { email: { ...configuredEmail, dry_runs: false, to: [] } },
+    30
+  ]
+])("sends no email for %s", async (_name, argv, config, exitCode) => {
+  await writeFile(join(isolatedHome, "config.json"), JSON.stringify(config));
+  const sendEmail = vi.fn();
+  const acquireLock = vi.fn();
+
+  expect(
+    await runCommand(
+      argv[0] === "--version" ? argv : [...argv, "--runtime", isolatedHome],
+      {
+        acquireLock,
+        sendEmail,
+        emitVersion: async () => undefined,
+        reportDiagnostic: () => undefined
+      }
+    )
+  ).toBe(exitCode);
+
+  expect(acquireLock).not.toHaveBeenCalled();
+  expect(sendEmail).not.toHaveBeenCalled();
 });

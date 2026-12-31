@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import { expect, test } from "vitest";
 
+import { validateResult } from "../src/result-validator.js";
 import { APPLICATION_VERSION } from "../src/version.js";
 
 test("documents only the executable CLI-only operating model", async () => {
@@ -136,7 +137,7 @@ test("documents only the executable CLI-only operating model", async () => {
     "preserving case, punctuation, numbers, Unicode, and substantive text",
     "reverifies the class name, date, and start time",
     "does not use instructor, duration, fuzzy matching, scheduling, automatic login, automatic retries, or private Arketa APIs",
-    "debug logger initialization failure produces a schema-version-2 `TECHNICAL_FAILURE`",
+    "debug logger initialization failure produces a schema-version-3 `TECHNICAL_FAILURE`",
     "Arketa is authoritative",
     "Pilates Booker is an independent project and is not affiliated with or endorsed by Arketa.",
     "You are responsible for ensuring your use complies with applicable platform terms and studio policies.",
@@ -148,7 +149,7 @@ test("documents only the executable CLI-only operating model", async () => {
     "not atomic",
     "power-loss",
     "## Response object",
-    '"schema_version": 2',
+    '"schema_version": 3',
     '"outcome": "DRY_RUN"',
     '"packages_before"',
     '"safety_checks"',
@@ -215,4 +216,17 @@ test("uses one semantic brand heading while preserving badges", async () => {
   expect(readme).toContain(
     "[![Codecov coverage](https://codecov.io/gh/sfelf/pilates-booker/branch/main/graph/badge.svg)]"
   );
+});
+
+test("documents a response that satisfies the public result contract", async () => {
+  const readme = await readFile(
+    new URL("../README.md", import.meta.url),
+    "utf8"
+  );
+  const example = /```json\n(\{\n {2}"schema_version"[^`]*)```/u.exec(
+    readme
+  )?.[1];
+
+  expect(example).toBeDefined();
+  expect(validateResult(JSON.parse(example ?? ""))).toBe(true);
 });

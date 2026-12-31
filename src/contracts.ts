@@ -83,8 +83,19 @@ export type SafetyChecks = Readonly<{
   cancellation_policy_accepted: boolean;
 }>;
 
+export type RunDetails = Readonly<{
+  started_at: string;
+  timezone: string;
+  dry_run: boolean;
+}>;
+
+export type RequestedClass = Readonly<{
+  name: string;
+  date: string;
+  start_time: string;
+}>;
+
 type BookingResultFields<O extends Outcome> = Readonly<{
-  schema_version: 2;
   safety_checks: SafetyChecks;
   details: (typeof RESULT_DETAILS)[O];
 }>;
@@ -259,7 +270,8 @@ type ConfirmationUncertainBookingResult = Readonly<
     }
 >;
 
-export type BookingResult =
+/** The part of a result that depends on how the run ended. */
+export type WorkflowResult =
   | (ConfirmedBookedResult & SelectedPackageEvidence)
   | ConfirmedWaitlistedResult
   | (ExistingBookedResult & WithoutPackageEvidence)
@@ -270,6 +282,14 @@ export type BookingResult =
   | SafeStopBookingResult
   | TechnicalFailureBookingResult
   | ConfirmationUncertainBookingResult;
+
+/** The complete public result: one outcome plus the details of its run. */
+export type BookingResult = Readonly<{
+  schema_version: 3;
+  run: RunDetails;
+  requested_class?: RequestedClass;
+}> &
+  WorkflowResult;
 
 export type CheckoutAction =
   "book" | "waitlist" | "sold_out" | "already_booked" | "already_waitlisted";

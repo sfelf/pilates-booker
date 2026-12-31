@@ -12,9 +12,25 @@ const matchesConfigSchema = new Ajv({ allErrors: true, strict: true }).compile(
   configSchema
 );
 
+export type EmailSender = string | Readonly<{ name: string; address: string }>;
+
+export type EmailSettings = Readonly<{
+  from: EmailSender;
+  to: readonly [string, ...string[]];
+  dry_runs?: boolean;
+  successes?: boolean;
+  smtp: Readonly<{
+    host: string;
+    port: number;
+    username: string;
+    password: string;
+  }>;
+}>;
+
 export type RuntimeConfig = Readonly<{
   calendar_url?: string;
   allowed_packages?: readonly [string, ...string[]];
+  email?: EmailSettings;
 }>;
 
 export type RuntimeConfigLoad =
@@ -24,6 +40,22 @@ export type RuntimeConfigLoad =
 
 const ABSENT: RuntimeConfigLoad = Object.freeze({ status: "absent" });
 const INVALID: RuntimeConfigLoad = Object.freeze({ status: "invalid" });
+
+// One plain `name@host` address. Separators and brackets are excluded so a
+// value can never be read as a display name or as more than one address.
+const PLAIN_ADDRESS = /^[^\s\p{C}@<>()[\]\\,;:"]+@[^\s\p{C}@<>()[\]\\,;:"]+$/u;
+const VISIBLE_CHARACTER = /[\p{L}\p{N}\p{P}\p{S}]/u;
+const LINE_OR_CONTROL_CHARACTER = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+
+function hasUsableAddresses({ from, to }: EmailSettings): boolean {
+  const sender = typeof from === "string" ? from : from.address;
+  return (
+    [sender, ...to].every((address) => PLAIN_ADDRESS.test(address)) &&
+    (typeof from === "string" ||
+      (VISIBLE_CHARACTER.test(from.name) &&
+        !LINE_OR_CONTROL_CHARACTER.test(from.name)))
+  );
+}
 
 /**
  * Validates the complete configuration document. Every value is checked
@@ -51,6 +83,9 @@ export function parseRuntimeConfig(text: string): RuntimeConfig | undefined {
     config.allowed_packages !== undefined &&
     !hasDistinctPackageNames(config.allowed_packages)
   ) {
+    return undefined;
+  }
+  if (config.email !== undefined && !hasUsableAddresses(config.email)) {
     return undefined;
   }
   return config;
