@@ -1,4 +1,4 @@
-import { chromium, type Browser, type Page } from "playwright";
+import type { Browser, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
@@ -21,6 +21,7 @@ type ExpectedClass = Readonly<{
 }>;
 import { bookingPageHtml, liveBookingPageHtml } from "./fixtures/checkout.js";
 import { calendarPageHtml } from "./fixtures/calendar.js";
+import { launchOfflineChromium } from "./fixtures/offline-chromium.mjs";
 
 const expectedClass: ExpectedClass = {
   name: "Reformer – Début ✨",
@@ -69,7 +70,7 @@ function ambiguousLiveBookingPageHtml(): string {
 let browser: Browser;
 
 beforeAll(async () => {
-  browser = await chromium.launch({ headless: true });
+  browser = await launchOfflineChromium();
 });
 
 afterAll(async () => {

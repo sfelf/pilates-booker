@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { URL } from "node:url";
-import { chromium } from "playwright";
+import { launchOfflineChromium } from "./offline-chromium.mjs";
 import {
   BookingCheckoutNotSelectedError,
   createBookingBrowser as createRealBookingBrowser
@@ -69,7 +69,7 @@ function instrumentCalendar(html) {
 export function createBookingBrowser() {
   const launcher = async () => {
     const fixture = JSON.parse(await readFile(fixturePath, "utf8"));
-    const browser = await chromium.launch({ headless: true });
+    const browser = await launchOfflineChromium();
     const context = await browser.newContext();
     let calendarNavigations = 0;
     let checkoutNavigations = 0;

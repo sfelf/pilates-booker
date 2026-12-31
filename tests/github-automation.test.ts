@@ -6,13 +6,13 @@ import { expect, test } from "vitest";
 const CHECKOUT_ACTION =
   "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
 const SETUP_NODE_ACTION =
-  "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1";
+  "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce";
 const DEPENDENCY_REVIEW_ACTION =
   "actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec";
 const CODEQL_INIT_ACTION =
-  "github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea";
+  "github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c";
 const CODEQL_ANALYZE_ACTION =
-  "github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea";
+  "github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c";
 const CODECOV_ACTION =
   "codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5";
 const READ_ONLY_PERMISSIONS = { contents: "read" };
@@ -423,7 +423,7 @@ test("runs explicit V8 coverage and fails CI when the public Codecov upload fail
   expect(packageJson.scripts?.["test:coverage"]).toBe(
     "vitest run --coverage.enabled --coverage.provider=v8 --coverage.include=src --coverage.reporter=text --coverage.reporter=lcov"
   );
-  expect(packageJson.devDependencies?.["@vitest/coverage-v8"]).toBe("^5.0.4");
+  expect(packageJson.devDependencies?.["@vitest/coverage-v8"]).toBe("^5.1.2");
   expect(packageJson.devDependencies?.vitest).toBe("^5.0.0");
   expect(steps.map(({ run }) => run).filter(Boolean)).toContain(
     "npm run test:coverage"
@@ -575,12 +575,12 @@ test("runs JavaScript and TypeScript CodeQL only for public repository events", 
     {
       line: 28,
       reference: CODEQL_INIT_ACTION,
-      versionComment: "# v4.39.4"
+      versionComment: "# v4.39.7"
     },
     {
       line: 32,
       reference: CODEQL_ANALYZE_ACTION,
-      versionComment: "# v4.39.4"
+      versionComment: "# v4.39.7"
     }
   ]);
   expect(codeql?.steps?.[1]?.with).toEqual({

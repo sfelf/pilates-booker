@@ -1,4 +1,4 @@
-import { chromium, type Browser, type Page } from "playwright";
+import type { Browser, Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createCalendarPage } from "../src/calendar-page.js";
@@ -7,6 +7,7 @@ import {
   calendarPageHtml,
   type CalendarFixtureOptions
 } from "./fixtures/calendar.js";
+import { launchOfflineChromium } from "./fixtures/offline-chromium.mjs";
 
 const calendarUrl = new URL(
   "https://app.arketa.co/iframe/synthetic-studio/calendar"
@@ -28,7 +29,7 @@ const request: DiscoveryBookingInput = {
 let browser: Browser;
 
 beforeAll(async () => {
-  browser = await chromium.launch({ headless: true });
+  browser = await launchOfflineChromium();
 });
 
 afterAll(async () => {
@@ -67,6 +68,7 @@ const brokenNextWeekFixtures: readonly (readonly [
   ["missing", { nextControl: "missing" }],
   ["duplicate", { nextControl: "duplicate" }],
   ["disabled", { nextControl: "disabled" }],
+  ["a natively disabled button", { nextControl: "native-disabled" }],
   ["unchanged", { navigation: "unchanged" }],
   ["partially hydrated", { incompleteWeeks: [1] }]
 ];
@@ -468,8 +470,9 @@ describe("CalendarPage read-only discovery boundary", () => {
 });
 
 describe("CalendarPage bounded weekly navigation", () => {
-  it("waits for day regions to hydrate to the expected week", async () => {
+  it("waits for day regions to hydrate after using a legacy div arrow", async () => {
     const page = await syntheticPage({
+      nextControl: "legacy",
       navigationRegionDelayMs: 40,
       classes: [
         {
@@ -495,7 +498,7 @@ describe("CalendarPage bounded weekly navigation", () => {
     [4, "2026-10-07", "October 4 — October 10"],
     [12, "2026-12-02", "November 29 — December 5"]
   ])(
-    "moves forward exactly %i week(s) to select an in-horizon class",
+    "uses the next button to move forward exactly %i week(s) to select an in-horizon class",
     async (offset, date, expectedWeekRange) => {
       const page = await syntheticPage({
         classes: [

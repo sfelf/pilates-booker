@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium, type Browser } from "playwright";
+import type { Browser } from "playwright";
 import {
   afterAll,
   afterEach,
@@ -26,10 +26,11 @@ import { RESULT_DETAILS, type BookingResult } from "../src/contracts.js";
 import { validateResult } from "../src/result-validator.js";
 import { calendarPageHtml } from "./fixtures/calendar.js";
 import { bookingPageHtml } from "./fixtures/checkout.js";
+import { launchOfflineChromium } from "./fixtures/offline-chromium.mjs";
 
 let browser: Browser;
 beforeAll(async () => {
-  browser = await chromium.launch({ headless: true });
+  browser = await launchOfflineChromium();
 });
 afterAll(async () => {
   await browser.close();
