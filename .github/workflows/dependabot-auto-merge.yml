@@ -1,0 +1,82 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request:
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+# This job can write to the repository, so it must never check out, install, or
+# run anything from the pull request. It reads only Dependabot's update details.
+jobs:
+  auto-merge:
+    if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read update details
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      - name: Decide eligibility
+        id: eligibility
+        shell: node {0}
+        env:
+          COMMITS: ${{ github.event.pull_request.commits }}
+          UPDATES: ${{ steps.metadata.outputs.updated-dependencies-json }}
+        run: |
+          const { appendFileSync } = require("node:fs");
+
+          const sizes = ["version-update:semver-minor", "version-update:semver-patch"];
+          const approvedRuntime = ["ajv", "ajv-formats"];
+          const alwaysReviewed = ["playwright", "playwright-core", "nodemailer"];
+
+          function isLowRisk(update) {
+            const { dependencyName: name, dependencyType: type } = update;
+            return (
+              typeof name === "string" &&
+              name !== "" &&
+              update.packageEcosystem === "npm_and_yarn" &&
+              sizes.includes(update.updateType) &&
+              !alwaysReviewed.includes(name) &&
+              (type === "direct:development" ||
+                type === "indirect" ||
+                (type === "direct:production" && approvedRuntime.includes(name)))
+            );
+          }
+
+          // The update details describe only the first commit, so a pull request
+          // with any other commit waits for the maintainer.
+          let eligible = false;
+          try {
+            const updates = JSON.parse(process.env.UPDATES);
+            eligible =
+              process.env.COMMITS === "1" &&
+              Array.isArray(updates) &&
+              updates.length > 0 &&
+              updates.every(isLowRisk);
+          } catch {
+            console.log("The update details could not be read.");
+          }
+          console.log(eligible ? "Eligible." : "Waiting for the maintainer.");
+          appendFileSync(process.env.GITHUB_OUTPUT, `eligible=${eligible}\n`);
+      - name: Turn on auto-merge
+        if: ${{ steps.eligibility.outputs.eligible == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+      - name: Turn off auto-merge
+        if: ${{ !cancelled() && steps.eligibility.outputs.eligible != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          enabled="$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')"
+          if [ "$enabled" = "true" ]; then
+            gh pr merge --disable-auto "$PR_URL"
+          fi

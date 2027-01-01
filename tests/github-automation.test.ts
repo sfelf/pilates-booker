@@ -1,4 +1,8 @@
-import { readFile, readdir } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { parse } from "yaml";
 import { expect, test } from "vitest";
@@ -11,6 +15,7 @@ const DEPENDENCY_REVIEW_ACTION = "actions/dependency-review-action";
 const CODEQL_INIT_ACTION = "github/codeql-action/init";
 const CODEQL_ANALYZE_ACTION = "github/codeql-action/analyze";
 const CODECOV_ACTION = "codecov/codecov-action";
+const FETCH_METADATA_ACTION = "dependabot/fetch-metadata";
 const SAMPLE_PINNED_ACTION = `${CHECKOUT_ACTION}@0123456789abcdef0123456789abcdef01234567`;
 const OTHER_SAMPLE_PIN = "89abcdef0123456789abcdef0123456789abcdef";
 const READ_ONLY_PERMISSIONS = { contents: "read" };
@@ -20,9 +25,27 @@ const CODEQL_PERMISSIONS = {
   packages: "read",
   "security-events": "write"
 };
+const AUTO_MERGE_PERMISSIONS = {
+  contents: "write",
+  "pull-requests": "write"
+};
+// Every package that reaches the runtime. Before adding one, decide whether its
+// updates may merge automatically; see CONTRIBUTING.md.
+const REVIEWED_RUNTIME_PACKAGES = [
+  "ajv",
+  "ajv-formats",
+  "fast-deep-equal",
+  "fast-uri",
+  "json-schema-traverse",
+  "nodemailer",
+  "playwright",
+  "playwright-core",
+  "require-from-string"
+];
 const WORKFLOW_PERMISSION_PROFILES: Record<string, Record<string, string>> = {
   "ci.yml": CI_PERMISSIONS,
   "codeql.yml": CODEQL_PERMISSIONS,
+  "dependabot-auto-merge.yml": AUTO_MERGE_PERMISSIONS,
   "dependency-review.yml": READ_ONLY_PERMISSIONS
 };
 const ACTION_REFERENCE =
@@ -35,9 +58,12 @@ type Job = {
   needs?: unknown;
   permissions?: unknown;
   steps?: {
+    env?: unknown;
+    id?: unknown;
     if?: unknown;
     name?: unknown;
     run?: unknown;
+    shell?: unknown;
     uses?: unknown;
     with?: unknown;
   }[];
@@ -68,6 +94,7 @@ type PermissionOccurrence = {
 };
 
 type DependabotUpdate = {
+  cooldown?: unknown;
   directory?: unknown;
   groups?: unknown;
   "open-pull-requests-limit"?: unknown;
@@ -87,6 +114,10 @@ const ciFile = new URL("../.github/workflows/ci.yml", import.meta.url);
 const dependabotFile = new URL("../.github/dependabot.yml", import.meta.url);
 const dependencyReviewFile = new URL(
   "../.github/workflows/dependency-review.yml",
+  import.meta.url
+);
+const autoMergeFile = new URL(
+  "../.github/workflows/dependabot-auto-merge.yml",
   import.meta.url
 );
 const codeqlFile = new URL("../.github/workflows/codeql.yml", import.meta.url);
@@ -290,12 +321,18 @@ function eventNames(trigger: unknown): string[] {
   return [];
 }
 
-function assertGroupedNonMajorUpdates(update: DependabotUpdate): void {
+function assertGroupedNonMajorUpdates(
+  update: DependabotUpdate,
+  excludedPackages: readonly string[]
+): void {
   expect(update.groups).toBeTypeOf("object");
   expect(update.groups).not.toBeNull();
   expect(Object.values(update.groups as Record<string, unknown>)).toEqual([
     {
       patterns: ["*"],
+      ...(excludedPackages.length > 0 && {
+        "exclude-patterns": excludedPackages
+      }),
       "update-types": ["minor", "patch"]
     }
   ]);
@@ -599,7 +636,11 @@ test("groups weekly npm and GitHub Actions Dependabot updates without private re
 
   for (const update of updates) {
     expect(update.registries).toBeUndefined();
-    assertGroupedNonMajorUpdates(update);
+    expect(update.cooldown).toEqual({ "default-days": 7 });
+    assertGroupedNonMajorUpdates(
+      update,
+      update["package-ecosystem"] === "npm" ? ["playwright", "nodemailer"] : []
+    );
   }
 });
 
@@ -664,4 +705,210 @@ test("runs JavaScript and TypeScript CodeQL only for public repository events", 
     languages: "javascript-typescript"
   });
   expect(codeql?.steps?.[2]?.with).toBeUndefined();
+});
+
+type Update = {
+  dependencyName?: unknown;
+  dependencyType?: unknown;
+  packageEcosystem?: unknown;
+  updateType?: unknown;
+};
+
+function update(
+  dependencyName: string,
+  dependencyType: string,
+  size = "minor",
+  packageEcosystem = "npm_and_yarn"
+): Update {
+  return {
+    dependencyName,
+    dependencyType,
+    packageEcosystem,
+    updateType: `version-update:semver-${size}`
+  };
+}
+
+async function autoMergeSteps(): Promise<NonNullable<Job["steps"]>> {
+  const workflow = parse(await readFile(autoMergeFile, "utf8")) as Workflow;
+
+  return workflow.jobs?.["auto-merge"]?.steps ?? [];
+}
+
+// Runs the script exactly as the workflow contains it, from a file as the
+// GitHub runner does.
+async function decideEligibility(
+  details: string,
+  commits = "1"
+): Promise<string> {
+  const step = (await autoMergeSteps()).find(({ id }) => id === "eligibility");
+  const directory = await mkdtemp(join(tmpdir(), "auto-merge-"));
+
+  try {
+    const script = join(directory, "script");
+    const output = join(directory, "output");
+    await writeFile(script, String(step?.run));
+    await promisify(execFile)(process.execPath, [script], {
+      env: {
+        ...process.env,
+        COMMITS: commits,
+        GITHUB_OUTPUT: output,
+        UPDATES: details
+      }
+    });
+    return await readFile(output, "utf8");
+  } finally {
+    await rm(directory, { force: true, recursive: true });
+  }
+}
+
+const DEVELOPMENT_UPDATE = update("example-tool", "direct:development");
+
+test.each([
+  ["development dependencies", [DEVELOPMENT_UPDATE]],
+  [
+    "a development patch",
+    [update("example-tool", "direct:development", "patch")]
+  ],
+  [
+    "ajv with a development dependency",
+    [update("ajv", "direct:production"), DEVELOPMENT_UPDATE]
+  ],
+  ["ajv-formats", [update("ajv-formats", "direct:production", "patch")]],
+  ["an indirect dependency", [update("example-nested", "indirect", "patch")]]
+])("merges %s automatically", async (_description, updates) => {
+  expect(await decideEligibility(JSON.stringify(updates))).toBe(
+    "eligible=true\n"
+  );
+});
+
+test.each([
+  ["playwright", [update("playwright", "direct:production", "patch")]],
+  ["playwright-core", [update("playwright-core", "indirect", "patch")]],
+  ["nodemailer", [update("nodemailer", "direct:production", "patch")]],
+  ["an unlisted runtime package", [update("example", "direct:production")]],
+  [
+    "a major development update",
+    [update("example-tool", "direct:development", "major")]
+  ],
+  ["a major ajv update", [update("ajv", "direct:production", "major")]],
+  ["a major indirect update", [update("example-nested", "indirect", "major")]],
+  [
+    "a mixed group",
+    [DEVELOPMENT_UPDATE, update("playwright", "direct:production")]
+  ],
+  [
+    "a GitHub Actions update",
+    [update("actions/example", "direct:production", "minor", "github_actions")]
+  ],
+  [
+    "a GitHub Actions update labelled as development",
+    [update("actions/example", "direct:development", "minor", "github_actions")]
+  ],
+  ["an unknown update size", [{ ...DEVELOPMENT_UPDATE, updateType: "" }]],
+  [
+    "an unknown dependency type",
+    [{ ...DEVELOPMENT_UPDATE, dependencyType: "example" }]
+  ],
+  [
+    "a missing package name",
+    [{ ...DEVELOPMENT_UPDATE, dependencyName: undefined }]
+  ],
+  ["an empty entry", [null]],
+  ["no updates", []],
+  ["details that are not a list", { ...DEVELOPMENT_UPDATE }]
+])("leaves %s for the maintainer", async (_description, updates) => {
+  expect(await decideEligibility(JSON.stringify(updates))).toBe(
+    "eligible=false\n"
+  );
+});
+
+test.each([
+  ["missing", ""],
+  ["malformed", "[{"]
+])(
+  "leaves %s update details for the maintainer",
+  async (_description, text) => {
+    expect(await decideEligibility(text)).toBe("eligible=false\n");
+  }
+);
+
+test.each([
+  ["another commit", "2"],
+  ["an unknown number of commits", ""]
+])(
+  "leaves an otherwise eligible pull request with %s for the maintainer",
+  async (_description, commits) => {
+    expect(
+      await decideEligibility(JSON.stringify([DEVELOPMENT_UPDATE]), commits)
+    ).toBe("eligible=false\n");
+  }
+);
+
+test("limits auto-merge to Dependabot pull requests and runs nothing from them", async () => {
+  const source = await readFile(autoMergeFile, "utf8");
+  const workflow = parse(source) as Workflow;
+  const jobs = workflow.jobs ?? {};
+  const steps = jobs["auto-merge"]?.steps ?? [];
+
+  expect(workflow.on).toEqual({ pull_request: null });
+  expect(workflow.concurrency).toEqual({
+    group: "dependabot-auto-merge-${{ github.event.pull_request.number }}",
+    "cancel-in-progress": true
+  });
+  assertExactWorkflowPermissions(workflow, AUTO_MERGE_PERMISSIONS);
+  expect(Object.keys(jobs)).toEqual(["auto-merge"]);
+  expect(jobs["auto-merge"]?.if).toBe(
+    "${{ github.event.pull_request.user.login == 'dependabot[bot]' }}"
+  );
+  expect(actionNames(workflow)).toEqual([FETCH_METADATA_ACTION]);
+  expect(steps.map(({ name }) => name)).toEqual([
+    "Read update details",
+    "Decide eligibility",
+    "Turn on auto-merge",
+    "Turn off auto-merge"
+  ]);
+  expect(steps[0]?.with).toBeUndefined();
+  expect(steps[1]).toMatchObject({
+    shell: "node {0}",
+    env: {
+      COMMITS: "${{ github.event.pull_request.commits }}",
+      UPDATES: "${{ steps.metadata.outputs.updated-dependencies-json }}"
+    }
+  });
+  for (const { run } of steps) {
+    expect(String(run)).not.toMatch(/\$\{\{|\bgit\b|\bnpm\b|\bnpx\b|checkout/u);
+  }
+});
+
+test("turns auto-merge on only when eligible and off in every other case", async () => {
+  const steps = await autoMergeSteps();
+
+  expect(steps[2]).toMatchObject({
+    if: "${{ steps.eligibility.outputs.eligible == 'true' }}",
+    run: 'gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"'
+  });
+  expect(steps[3]?.if).toBe(
+    "${{ !cancelled() && steps.eligibility.outputs.eligible != 'true' }}"
+  );
+  expect(steps[3]?.run).toContain('gh pr merge --disable-auto "$PR_URL"');
+});
+
+function runtimePackages(lockfile: {
+  packages: Record<string, { dev?: boolean }>;
+}): string[] {
+  return Object.entries(lockfile.packages)
+    .filter(([path, { dev }]) => path !== "" && dev !== true)
+    .map(([path]) => path.slice(path.lastIndexOf("node_modules/") + 13))
+    .toSorted();
+}
+
+test("requires a review before another package reaches the runtime", async () => {
+  const lockfile = JSON.parse(
+    await readFile(new URL("../package-lock.json", import.meta.url), "utf8")
+  ) as { packages: Record<string, { dev?: boolean }> };
+
+  expect(runtimePackages(lockfile)).toEqual(REVIEWED_RUNTIME_PACKAGES);
+
+  lockfile.packages["node_modules/example-runtime"] = {};
+  expect(runtimePackages(lockfile)).not.toEqual(REVIEWED_RUNTIME_PACKAGES);
 });

@@ -4,11 +4,16 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       non-major:
         patterns:
           - "*"
+        exclude-patterns:
+          - playwright
+          - nodemailer
         update-types:
           - minor
           - patch
@@ -16,6 +21,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       non-major:
