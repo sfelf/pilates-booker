@@ -736,7 +736,10 @@ async function autoMergeSteps(): Promise<NonNullable<Job["steps"]>> {
 
 // Runs the script exactly as the workflow contains it, from a file as the
 // GitHub runner does.
-async function decideEligibility(details: string): Promise<string> {
+async function decideEligibility(
+  details: string,
+  commits = "1"
+): Promise<string> {
   const step = (await autoMergeSteps()).find(({ id }) => id === "eligibility");
   const directory = await mkdtemp(join(tmpdir(), "auto-merge-"));
 
@@ -745,7 +748,12 @@ async function decideEligibility(details: string): Promise<string> {
     const output = join(directory, "output");
     await writeFile(script, String(step?.run));
     await promisify(execFile)(process.execPath, [script], {
-      env: { ...process.env, GITHUB_OUTPUT: output, UPDATES: details }
+      env: {
+        ...process.env,
+        COMMITS: commits,
+        GITHUB_OUTPUT: output,
+        UPDATES: details
+      }
     });
     return await readFile(output, "utf8");
   } finally {
@@ -824,6 +832,18 @@ test.each([
   }
 );
 
+test.each([
+  ["another commit", "2"],
+  ["an unknown number of commits", ""]
+])(
+  "leaves an otherwise eligible pull request with %s for the maintainer",
+  async (_description, commits) => {
+    expect(
+      await decideEligibility(JSON.stringify([DEVELOPMENT_UPDATE]), commits)
+    ).toBe("eligible=false\n");
+  }
+);
+
 test("limits auto-merge to Dependabot pull requests and runs nothing from them", async () => {
   const source = await readFile(autoMergeFile, "utf8");
   const workflow = parse(source) as Workflow;
@@ -851,6 +871,7 @@ test("limits auto-merge to Dependabot pull requests and runs nothing from them",
   expect(steps[1]).toMatchObject({
     shell: "node {0}",
     env: {
+      COMMITS: "${{ github.event.pull_request.commits }}",
       UPDATES: "${{ steps.metadata.outputs.updated-dependencies-json }}"
     }
   });

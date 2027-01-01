@@ -25,6 +25,7 @@ jobs:
         id: eligibility
         shell: node {0}
         env:
+          COMMITS: ${{ github.event.pull_request.commits }}
           UPDATES: ${{ steps.metadata.outputs.updated-dependencies-json }}
         run: |
           const { appendFileSync } = require("node:fs");
@@ -47,11 +48,16 @@ jobs:
             );
           }
 
+          // The update details describe only the first commit, so a pull request
+          // with any other commit waits for the maintainer.
           let eligible = false;
           try {
             const updates = JSON.parse(process.env.UPDATES);
             eligible =
-              Array.isArray(updates) && updates.length > 0 && updates.every(isLowRisk);
+              process.env.COMMITS === "1" &&
+              Array.isArray(updates) &&
+              updates.length > 0 &&
+              updates.every(isLowRisk);
           } catch {
             console.log("The update details could not be read.");
           }

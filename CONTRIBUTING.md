@@ -14,7 +14,7 @@ Dependabot pull requests merge on their own once the required checks pass, but o
 - `ajv` or `ajv-formats`;
 - an indirect dependency other than `playwright-core`.
 
-Everything else waits for the maintainer, including `playwright`, `nodemailer`, GitHub Actions, and major versions. CI uses offline fixtures, so it cannot show that a Playwright or `nodemailer` update works with the live booking site or a real mail server. After a Playwright update, run `npx playwright install chromium` again.
+Everything else waits for the maintainer, including `playwright`, `nodemailer`, GitHub Actions, and major versions. So does any pull request with a commit besides Dependabot's own, including one added by "Update branch"; comment `@dependabot rebase` to bring an eligible pull request up to date instead. CI uses offline fixtures, so it cannot show that a Playwright or `nodemailer` update works with the live booking site or a real mail server. After a Playwright update, run `npx playwright install chromium` again.
 
 Before a new package reaches the runtime, decide whether its updates may merge automatically. Then update the reviewed package list in `tests/github-automation.test.ts`. If its updates should wait, also add it to the `alwaysReviewed` list in `.github/workflows/dependabot-auto-merge.yml`. A direct runtime dependency waits unless it is in that file's `approvedRuntime` list.
 
